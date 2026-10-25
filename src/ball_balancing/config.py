@@ -10,6 +10,21 @@ DEFAULT_CONFIG = {
     "camera_index": 0,
     "frame_width": 640,
     "frame_height": 480,
+    "camera_fourcc": "MJPG",
+    "camera_fps": 30,
+    # 1 halves the frame rate on this webcam (driver has no free buffer while we hold
+    # one); 2 keeps 30 fps, and CaptureThread already drops stale frames.
+    "camera_buffersize": 2,
+    # v4l2-ctl controls; {} = leave the camera on its auto settings.
+    # exposure_time_absolute is in 100 us units (<= 330 keeps 30 fps).
+    "camera_controls": {
+        "auto_exposure": 1,  # 1 = manual, 3 = aperture priority (auto)
+        "exposure_dynamic_framerate": 0,  # never drop fps in dim light
+        "exposure_time_absolute": 156,
+        "white_balance_automatic": 0,
+        "white_balance_temperature": 4000,
+        "backlight_compensation": 0,
+    },
     "plate_width_mm": 250,
     "plate_height_mm": 250,
     "hsv_low": [5, 120, 120],  # orange (OpenCV hue range is 0-179)
