@@ -4,7 +4,10 @@ import copy
 import json
 from pathlib import Path
 
-CONFIG_PATH = Path("config.json")  # relative to the working directory (repo root)
+# Anchored to the repo (src/ball_balancing/config.py -> repo root), not the working
+# directory, so every command finds the same config whichever folder it is run from.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = REPO_ROOT / "config.json"
 
 DEFAULT_CONFIG = {
     "camera_index": 0,
@@ -24,6 +27,32 @@ DEFAULT_CONFIG = {
         "white_balance_automatic": 0,
         "white_balance_temperature": 4000,
         "backlight_compensation": 0,
+    },
+    "serial_port": "/dev/ttyUSB0",
+    "baud": 115200,
+    "latency_servo_angles": [80, 100],  # bb-latency servo test steps between these
+    # Per-axis PID (output = plate tilt). Start values: loop-shaping estimate (plan
+    # Phase 2); `bb-sim --save` replaces them with the simulation's robust choice.
+    "pid": {
+        "kp": 0.028,  # deg per mm of error
+        "ki": 0.0,  # deg per (mm * s)
+        "kd": 0.028,  # deg per mm/s of ball speed
+        "d_cutoff_hz": 5.0,  # velocity low-pass
+        "tilt_max_deg": 10.0,
+        "i_max_deg": 2.0,
+        "i_zone_mm": 20.0,  # integrate only this close to the target (anti-windup)
+    },
+    # Simulation model (sim/model.py). Loop delay comes from latency_ms.servo + processing_ms.
+    "sim": {
+        "ball": "pingpong",  # or "solid" (marble)
+        "noise_mm": 0.5,  # camera position noise, 1 sigma (measure with a still ball)
+        "friction_per_s": 0.0,  # 0 = smooth plate (worst case); felt > 0
+        "linkage_ratio": 0.15,  # plate deg per servo deg ~ arm radius / rod distance (TBD)
+        "servo_rate_dps": 600.0,
+        "servo_tau_s": 0.03,
+        "servo_deadband_deg": 0.5,
+        "servo_res_deg": 0.1,
+        "processing_ms": 5.0,
     },
     "plate_width_mm": 250,
     "plate_height_mm": 250,
