@@ -1,0 +1,28 @@
+[project]
+name = "ball-balancing"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "gazi04", email = "gazmendhalili2016@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.4",
+    "opencv-python>=5.0.0.93",
+    "pyserial>=3.5",
+]
+
+[project.scripts]
+ball-balancing = "ball_balancing:main"
+bb-run = "ball_balancing.run:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
