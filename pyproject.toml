@@ -17,6 +17,7 @@ dependencies = [
 [project.scripts]
 ball-balancing = "ball_balancing:main"
 bb-run = "ball_balancing.run:main"
+bb-latency = "ball_balancing.latency:main"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
