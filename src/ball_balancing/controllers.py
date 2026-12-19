@@ -9,10 +9,10 @@ import numpy as np
 
 
 class PID:
-    """One axis. Output = plate tilt in degrees; positive tilt accelerates the ball toward +x.
+    """One axis. Output = tilt in degrees; positive tilt accelerates the ball toward +x.
 
     - derivative on the measurement (no output kick when the target jumps),
-      with a first-order low-pass on the velocity (camera positions are noisy)
+      with a first-order low-pass on the velocity (measured positions are noisy)
     - integral term clamped to +-i_max_deg of tilt, and only integrating while the ball
       is within i_zone_mm of the target (anti-windup: a long trip to the target would
       otherwise charge the integral and push the ball past it afterwards)
@@ -60,5 +60,47 @@ class PID:
         self.i_term = np.clip(
             self.i_term + np.where(near, self.ki * e * dt, 0.0), -self.i_max, self.i_max
         )
-        u = self.kp * e - self.kd * self.v + self.i_term
-        return np.clip(u, -self.tilt_max, self.tilt_max)
+        self.u_raw = self.kp * e - self.kd * self.v + self.i_term  # before the clamp
+        return np.clip(self.u_raw, -self.tilt_max, self.tilt_max)
+
+
+
+# Telemetry flag bits, as in the firmware.
+F_INVALID, F_OUTLIER, F_CLAMP, F_WATCHDOG, F_ENABLED = 1, 2, 4, 8, 16
+
+
+class BeamLoop:
+    """One sample of the firmware's control step: BeamFilter -> x = d - d_center -> PID.
+
+    Python twin of BeamLoop in firmware/ball_balancing/ball_balancing.ino (scalar only).
+    dt accumulates over rejected readings, so the PID always gets the time since its
+    last update. step() returns the flags F_INVALID / F_OUTLIER / F_CLAMP (0 = ok);
+    x, v and u keep their last accepted values when a reading is rejected.
+    """
+
+    def __init__(self, pid, filt, d_center_mm=150.0, target_mm=0.0):
+        self.pid, self.filt = pid, filt
+        self.d_center = d_center_mm
+        self.target = target_mm
+        self.reset()
+
+    def reset(self):
+        self.filt.reset()
+        self.pid.reset()
+        self.x = 0.0
+        self.u = 0.0
+        self.dt_acc = 0.0
+
+    @property
+    def v(self):
+        return float(self.pid.v)
+
+    def step(self, dist_mm, dt):
+        self.dt_acc += dt
+        status, d = self.filt.update(dist_mm)
+        if status:  # filters.INVALID == F_INVALID, filters.OUTLIER == F_OUTLIER
+            return status
+        self.x = d - self.d_center
+        self.u = float(self.pid.update(self.x, self.target, self.dt_acc))
+        self.dt_acc = 0.0
+        return F_CLAMP if abs(self.pid.u_raw) > self.pid.tilt_max else 0
