@@ -1,0 +1,55 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+**1D ball-on-beam balancer (the whole project — no 2D plate will be built).** Cardboard beam, one servo, an ultrasonic distance sensor on the beam read directly by an ESP8266; sensing → filtering → PID → servo all run on the ESP. The laptop is optional: logging, setpoint and gains over USB serial. Python 3.13, managed with `uv`. Firmware is an arduino-cli sketch.
+
+The repo started as a camera-based ball-on-plate project. The camera code was removed (2026-12-11; it is in git history before that). Its measured results — `latency_ms` (led 81.2, servo 114.5 ms) in `config.json`, `logs/*_latency-*`, `docs/figures/sim_*` — are kept for the report's camera-vs-ultrasonic loop-delay comparison.
+
+- `docs/1d-prototype-update.md` — **governs the design**: sensor options, pin map, firmware requirements, decision history. Its §3 mechanics (V-channel, tube post) are superseded.
+- `docs/1d-prototype-build-specs.md` — **governs the mechanics**: the actual 1 cm cardboard build (cutting list, base, post, beam, planned servo/tower), beam geometry and its numbers (travel, tilt limit, sensor range).
+- `docs/implementation-plan.md` — roadmap, conventions, protocol v1 (§4), metrics, success levels, decision log. Read it before adding features; its "Current state" and phase gates say what is done and what comes next.
+- `docs/ball-balancing-project.md` — original plate spec; still the reference for the ball model, PID design, metrics and risk strategy (§ numbers in code point here).
+
+## Commands
+
+```bash
+uv sync                                   # install deps (+ dev group: pytest)
+uv run pytest                             # all tests (no hardware needed)
+uv run pytest tests/test_sim.py::test_name   # single test
+BB_PORT=/dev/ttyUSB0 uv run pytest tests/hw -v -s   # firmware bench test on the real ESP (skipped without BB_PORT)
+
+uv run bb-sim [--save]                    # Phase 2 gain study (camera loop); figures -> docs/figures/, --save writes pid gains to config.json
+uv run bb-latency [--n 1000] [--port fake] [--save]   # serial RTT to the ESP; --save writes latency_ms.serial_rtt
+
+arduino-cli compile firmware/ball_balancing
+arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing   # FQBN esp8266:esp8266:nodemcuv2 (sketch.yaml)
+```
+
+`bb-latency` needs the ESP (or `--port fake`). `bb-sim` and tests are pure software. Planned: `bb-beam` (1D telemetry logger / tuner), beam mode for the sim.
+
+## Architecture
+
+**Config is the single source of truth for hardware values.** `config.py` defines `DEFAULT_CONFIG`; `load_config()` deep-copies defaults and overlays `config.json` at the repo root (`REPO_ROOT` is derived from the package path, not cwd). `config.json` is gitignored local calibration; `config.example.json` is the committed template. Tools write measured results back (`bb-latency --save` → `latency_ms.serial_rtt`, `bb-sim --save` → `pid`). Never hard-code port, pins, neutral, linkage ratio, sign, tilt limit, `d_center`, filter settings, gains, etc. Beam values go in their own config section; the camera-era `sim`/`pid`/`latency_ms` stay untouched for the comparison.
+
+**Controllers (`controllers.py`) are pure:** no I/O, no clock, caller passes `dt`. They operate on floats or numpy arrays (one independent controller per element), so `sim/` runs many gain sets vectorised with the exact same class the hardware loop uses. Output is **tilt in degrees**, never servo degrees; tilt→servo conversion (`neutral + sign·tilt/linkage_ratio`) belongs only in the actuator layer (firmware). The firmware's C++ PID is a line-by-line port of `controllers.PID` (which exposes `u_raw`, the pre-clamp output, for the clamp flag).
+
+**Simulation (`sim/model.py`, `sim/study.py`):** one axis at 2 ms steps (currently set up for the camera loop; beam parameters are plan Phase 3) — 30 Hz camera sampling + noise, pure loop delay (from `latency_ms.servo + sim.processing_ms`), servo lag/rate/deadband/resolution, linkage-ratio error, ball `x'' = k·g·sin(tilt)`. All inputs vectorised. `analysis/metrics.py` computes step metrics (settle, overshoot, residual, SSE) on `(frames,)` or `(frames, N)` arrays.
+
+**Digital twin (planned, plan D6/§3.1):** the calibrated sim stepped by the ESP's `D` telemetry (`twin.py`): ESP `t_ms` as time base, driven by the real `u_deg`, observer-corrected; one-step residual `x − x̂` for monitoring. Laptop-side and diagnostic only — the ESP loop never depends on it. Same code runs live and on logged CSVs (replay, fault injection).
+
+**Serial link (`link.py`):** line-based ASCII at 115200. Background reader thread queues `(perf_counter, text)`; `expect(prefix)` waits for a line by first word, stashing others in `.other`. Opening the port resets the ESP, so the handshake waits for `READY <ver>` (falls back to `?`→`PONG`) and warns if version ≠ `FW_VERSION`. `Link("fake")` uses in-process `FakeESP`, which mirrors the firmware's replies — **keep `FakeESP`, `FW_VERSION` and `firmware/ball_balancing/ball_balancing.ino` in sync** when changing the protocol. Firmware v1.0 is the standalone beam controller; its commands are listed in the `.ino` header (protocol: plan §4). `FakeESP` runs the same filter + PID through `filters.BeamFilter` and `controllers.BeamLoop` (Python twins of the firmware's `BeamFilter`/`BeamLoop`, checked by the `R` → `RD` replay parity test) — change both sides together.
+
+**Run logging (`runlog.py`):** `new_run(tag, cfg)` creates `logs/<YYYYmmdd-HHMMSS>_<tag>/` with a config snapshot and `meta.json` (git commit + dirty flag). Every measurement/sim tool logs this way; `logs/` is gitignored.
+
+## Conventions (plan §2 — do not change)
+
+- Beam frame: origin = pivot (`x = d − d_center`), +x = away from the sensor.
+- Units: mm, mm/s, beam degrees, seconds on laptop / ms on ESP. Gains: `kp` deg/mm, `kd` deg/(mm/s), `ki` deg/(mm·s).
+- Positive tilt = +x end down → ball accelerates toward +x.
+- ESP loop: fixed rate at the sensor period (30–40 Hz, `micros()`-scheduled), echo timeout ≈ 25 ms, WiFi off.
+- Firmware safety rules (plan §8): tilt clamp, no valid reading for 200 ms → level, `S` → level, calibration commands only while stopped, no `delay()` in the control path.
+- Hardware: NodeMCU, SG90, HC-SR04 (5 V). Wiring: servo D1 (GPIO5), TRIG D5 (GPIO14), ECHO D6 (GPIO12) **through a 1 kΩ/2 kΩ divider**. Servo and sensor on the external 5 V, common GND. Avoid GPIO0/2/15.
+- Firmware boots stopped; `E` enables. Calibration commands (`A`, `C`, `SWEEP`, `R`) only while stopped.
