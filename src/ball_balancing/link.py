@@ -8,7 +8,10 @@ import queue
 import threading
 import time
 
-FW_VERSION = "0.2"  # firmware version this code expects
+from .controllers import PID, BeamLoop
+from .filters import MEDIAN_MAX, BeamFilter
+
+FW_VERSION = "1.0"  # firmware version this code expects
 
 
 class Link:
@@ -92,37 +95,104 @@ class Link:
 
 
 class FakeESP:
-    """Stand-in for the firmware with the same replies (see firmware/ball_balancing)."""
+    """In-process stand-in for firmware/ball_balancing (v1.0): same commands, checks and
+    reply formats, same compiled-in defaults, and the same filter + PID for `R` (via
+    BeamLoop). It has no sensor, so it sends no `D` telemetry, and SWEEP finishes at once.
+    """
 
     def __init__(self):
         self._out = queue.Queue()
         self._t0 = time.monotonic()
+        self.enabled = False
+        self.neutral, self.ratio, self.sign, self.period_ms = 90.0, 0.15, 1, 30.0
+        self.servo_deg = self.neutral
+        self.live, self.replay = (
+            BeamLoop(PID(0.028, 0.0, 0.028, tilt_max_deg=5.0), BeamFilter()) for _ in range(2)
+        )
         self._out.put(f"READY {FW_VERSION}\n".encode())
 
+    def _ms(self):
+        return int((time.monotonic() - self._t0) * 1000)
+
     def _reply(self, line):
-        ms = int((time.monotonic() - self._t0) * 1000)
-        cmd, *args = line.split() or [""]
+        if not line:
+            return None
+        cmd, *words = line.split(" ")
+        words = [w for w in words if w]
         try:
-            if cmd == "?" and not args:
-                return f"PONG {ms} {FW_VERSION}"
-            if cmd == "LED" and args in (["0"], ["1"]):
-                return f"OK LED {args[0]}"
-            if cmd == "A" and len(args) == 2:
-                a, b = (min(max(float(v), 0.0), 180.0) for v in args)
-                return f"OK A {a:.1f} {b:.1f}"
-            if cmd == "P" and len(args) == 2:
-                return f"D {ms} {float(args[0]):.1f} {float(args[1]):.1f}"
-            if cmd == "L" and not args:
-                return f"D {ms} lost"
-            if cmd == "C" and not args:
-                return "OK C"
+            a = [float(w) for w in words]
         except ValueError:
-            pass
-        return f"ERR unknown: {line}" if line else None
+            return f"ERR bad: {line}"
+        if len(a) > 6:
+            return f"ERR bad: {line}"
+        n, loops = len(a), (self.live, self.replay)
+
+        if cmd == "?" and n == 0:
+            return f"PONG {self._ms()} {FW_VERSION}"
+        if cmd == "E" and n == 0:
+            self.live.pid.reset()
+            self.enabled = True
+            return "OK E"
+        if cmd == "S" and n == 0:
+            self.enabled = False
+            for b in loops:
+                b.reset()
+            self.servo_deg = self.neutral
+            return "OK S"
+        if cmd == "T" and n == 1:
+            for b in loops:
+                b.target = a[0]
+            return f"OK T {a[0]:.1f}"
+        if cmd == "G" and n in (3, 6):
+            if n == 6 and (a[3] <= 0 or a[4] < 0 or a[5] < 0):
+                return f"ERR bad: {line}"
+            for b in loops:
+                b.pid.kp, b.pid.ki, b.pid.kd = a[:3]
+                if n == 6:
+                    b.pid.d_cutoff_hz, b.pid.i_max, b.pid.i_zone = a[3:]
+            p = self.live.pid
+            return f"OK G {p.kp:.4f} {p.ki:.4f} {p.kd:.4f} {p.d_cutoff_hz:.2f} {p.i_max:.2f} {p.i_zone:.1f}"
+        if cmd == "N" and n == 1 and 0 <= a[0] <= 180:
+            self.neutral = a[0]
+            if not self.enabled:
+                self.servo_deg = self.neutral
+            return f"OK N {self.neutral:.1f}"
+        if cmd == "K" and n == 4 and a[0] > 0 and a[1] in (1, -1) and a[2] > 0:
+            self.ratio, self.sign = a[0], int(a[1])
+            for b in loops:
+                b.pid.tilt_max, b.d_center = a[2], a[3]
+            return f"OK K {self.ratio:.4f} {self.sign} {a[2]:.2f} {a[3]:.1f}"
+        if (cmd == "F" and n == 5 and 1 <= a[0] <= MEDIAN_MAX and a[0] == int(a[0])
+                and a[1] > 0 and a[2] < a[3] and 25 <= a[4] <= 100):
+            for b in loops:
+                b.filt = BeamFilter(int(a[0]), a[1], a[2], a[3])
+            self.period_ms = a[4]
+            return f"OK F {int(a[0])} {a[1]:.1f} {a[2]:.1f} {a[3]:.1f} {a[4]:.0f}"
+        if cmd in ("A", "C", "SWEEP", "R"):
+            if self.enabled:
+                return f"ERR busy: {cmd}"
+            if cmd == "A" and n == 1:
+                self.servo_deg = min(max(a[0], 0.0), 180.0)
+                return f"OK A {self.servo_deg:.1f}"
+            if cmd == "C" and n == 0:
+                self.servo_deg = 90.0
+                return "OK C"
+            if cmd == "SWEEP" and n == 0:
+                self.servo_deg = self.neutral
+                return "OK SWEEP"
+            if cmd == "R" and (n == 1 or (n == 2 and a[1] > 0)):
+                dt = (a[1] if n == 2 else self.period_ms) * 1e-3
+                r = self.replay
+                f = r.step(a[0], dt)
+                return f"RD {a[0]:.1f} {r.x:.3f} {r.v:.3f} {r.u:.4f} {f}"
+            return f"ERR bad: {line}"
+        if cmd in ("?", "E", "S", "T", "G", "N", "K", "F"):
+            return f"ERR bad: {line}"
+        return f"ERR unknown: {line}"
 
     def write(self, data):
         for line in data.decode().splitlines():
-            reply = self._reply(line.strip())
+            reply = self._reply(line.strip("\r"))
             if reply:
                 self._out.put((reply + "\n").encode())
 

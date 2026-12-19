@@ -1,5 +1,7 @@
 import pytest
 
+from ball_balancing.controllers import PID, BeamLoop
+from ball_balancing.filters import BeamFilter
 from ball_balancing.link import FW_VERSION, Link
 
 
@@ -17,28 +19,62 @@ def test_handshake_reads_version(link):
 def test_ping(link):
     t_send = link.send("?")
     t_recv, text = link.expect("PONG")
-    assert text.startswith("PONG ")
+    assert text.startswith("PONG ") and text.endswith(FW_VERSION)
     assert t_recv >= t_send
 
 
 @pytest.mark.parametrize(
     "cmd, reply",
     [
-        ("LED 1", "OK LED 1"),
-        ("A 80 200", "OK A 80.0 180.0"),  # clamped to 0-180
-        ("P 10 -20.5", None),  # D <t_ms> 10.0 -20.5, checked below
+        ("T -12.5", "OK T -12.5"),
+        ("G 0.03 0.01 0.02", "OK G 0.0300 0.0100 0.0200 5.00 2.00 20.0"),
+        ("G 0.03 0.01 0.02 4 1.5 15", "OK G 0.0300 0.0100 0.0200 4.00 1.50 15.0"),
+        ("G 0.03 0.01", "ERR bad: G 0.03 0.01"),
+        ("N 92.5", "OK N 92.5"),
+        ("N 200", "ERR bad: N 200"),
+        ("K 0.17 -1 6 148", "OK K 0.1700 -1 6.00 148.0"),
+        ("K 0.17 2 6 148", "ERR bad: K 0.17 2 6 148"),
+        ("F 5 40 20 400 30", "OK F 5 40.0 20.0 400.0 30"),
+        ("F 8 40 20 400 30", "ERR bad: F 8 40 20 400 30"),
+        ("F 3 40 20 400 10", "ERR bad: F 3 40 20 400 10"),
+        ("A 200", "OK A 180.0"),
+        ("C", "OK C"),
+        ("SWEEP", "OK SWEEP"),
+        ("T abc", "ERR bad: T abc"),
         ("bogus", "ERR unknown: bogus"),
-        ("LED 2", "ERR unknown: LED 2"),
     ],
 )
 def test_replies(link, cmd, reply):
     link.send(cmd)
-    prefix = reply.split()[0] if reply else "D"
-    _, text = link.expect(prefix)
-    if reply is None:
-        assert text.split()[2:] == ["10.0", "-20.5"]
-    else:
-        assert text == reply
+    _, text = link.lines.get(timeout=1.0)
+    assert text == reply
+
+
+def test_calibration_commands_rejected_while_enabled(link):
+    for cmd, reply in [("E", "OK E"), ("A 90", "ERR busy: A"), ("C", "ERR busy: C"),
+                       ("SWEEP", "ERR busy: SWEEP"), ("R 150", "ERR busy: R"), ("S", "OK S"),
+                       ("A 90", "OK A 90.0")]:
+        link.send(cmd)
+        assert link.lines.get(timeout=1.0)[1] == reply
+
+
+def test_replay_matches_python_beamloop(link):
+    """What the parity test does against the real firmware, here against FakeESP."""
+    link.send("G 0.03 0.005 0.025 5 2 20")
+    link.send("K 0.15 1 5 150")
+    link.send("T 10")
+    for _ in range(3):
+        link.lines.get(timeout=1.0)
+    ref = BeamLoop(PID(0.03, 0.005, 0.025, tilt_max_deg=5.0), BeamFilter(), 150.0, 10.0)
+    for d in [150, 152, 155, -1, 160, 400.5, 230, 165, 170, 172]:
+        link.send(f"R {d} 30")
+        _, text = link.expect("RD")
+        flags = ref.step(d, 0.030)
+        _, dist, x, v, u, f = text.split()
+        assert int(f) == flags
+        assert float(x) == pytest.approx(ref.x, abs=1e-3)
+        assert float(v) == pytest.approx(ref.v, abs=1e-3)
+        assert float(u) == pytest.approx(ref.u, abs=1e-4)
 
 
 def test_expect_times_out(link):
