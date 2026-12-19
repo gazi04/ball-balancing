@@ -1,24 +1,6 @@
 {
-  "camera_index": 0,
-  "frame_width": 640,
-  "frame_height": 480,
-  "camera_fourcc": "MJPG",
-  "camera_fps": 30,
-  "camera_buffersize": 2,
-  "camera_controls": {
-    "auto_exposure": 1,
-    "exposure_dynamic_framerate": 0,
-    "exposure_time_absolute": 156,
-    "white_balance_automatic": 0,
-    "white_balance_temperature": 4000,
-    "backlight_compensation": 0
-  },
   "serial_port": "/dev/ttyUSB0",
   "baud": 115200,
-  "latency_servo_angles": [
-    80,
-    100
-  ],
   "pid": {
     "kp": 0.028,
     "ki": 0.0,
@@ -39,19 +21,5 @@
     "servo_res_deg": 0.1,
     "processing_ms": 5.0
   },
-  "plate_width_mm": 250,
-  "plate_height_mm": 250,
-  "hsv_low": [
-    5,
-    120,
-    120
-  ],
-  "hsv_high": [
-    25,
-    255,
-    255
-  ],
-  "min_radius_px": 5,
-  "max_radius_px": 80,
-  "corners_px": []
+  "plate_width_mm": 250
 }
