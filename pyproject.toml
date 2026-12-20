@@ -14,6 +14,7 @@ dependencies = [
 ]
 
 [project.scripts]
+bb-beam = "ball_balancing.beam:main"
 bb-latency = "ball_balancing.latency:main"
 bb-sim = "ball_balancing.sim.study:main"
 

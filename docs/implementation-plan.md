@@ -27,8 +27,8 @@ Sources:
 | Beam hardware | **sensor in hand**; prototype build in progress (not finished, 2026-12-19) | NodeMCU, SG90, **HC-SR04** (5 V → 1 kΩ/2 kΩ divider on ECHO) |
 | Phase 3 (beam sim, `beam` config section) | **done with estimated parameters (2026-12-19); gate PASS** — re-run after Phase 4 measurements | `bb-sim --beam`: Kp 0.0742, Ki 0.01, Kd 0.0413 (in local `config.json` `beam.pid`), settles 0.81 s from +80 mm, delay margin 115 ms, push 200 mm/s → 47 mm / 0.92 s; figures `docs/figures/beam_*`. Config: `beam` section + `beam.sim` estimates |
 | Firmware v1.0 | **flashed and bench-tested on the NodeMCU (2026-12-19), no sensor/servo wired**: `tests/hw/test_firmware.py` 23 passed, 1 skipped (enabled loop rate needs the sensor). Loop 30.0 ms, 0 % late; parity `R` vs `BeamLoop` worst 0.00004°; watchdog OK. Finding: a servo write blocks up to one 20 ms PWM frame (ESP8266 core), so SWEEP skips every other sample (stopped only; the control loop should fit — confirm with the sensor) | `firmware/ball_balancing/`: HC-SR04 (interrupt echo timing), range + median + jump gate, PID port, watchdog, all §4 commands. Python twins: `filters.BeamFilter`, `controllers.BeamLoop`, `FakeESP`; replay parity checked against `FakeESP` in tests |
-| `bb-beam` logger | not started | next (Phase 4 step 1) |
-| Calendar | re-baselined | §5, proposed 2026-12-11. The Dec 20 gate needs `bb-beam` (sensor characterisation) — at risk |
+| `bb-beam` logger | **done (2026-12-19)**, tested against FakeESP only | `beam.py`: config push with `OK` check, `telemetry.csv` / `events.csv` / `summary.json` (loop rate, sensor quality) / `plot.png`, live plot, terminal commands; `FakeESP(sensor=...)` sends telemetry. Calibration helpers not yet |
+| Calendar | re-baselined | §5, proposed 2026-12-11. Software for the Dec 20 gate is ready (`bb-beam`); the gate now waits on the build + sensor wiring |
 
 ---
 
@@ -119,7 +119,7 @@ ESP loop (30–40 Hz)                      Laptop (Python)
 
 ## 4. Serial protocol v1 (1D beam) — implemented in firmware v1.0
 
-ASCII, `\n`-terminated, 115200 baud. The `.ino` header is the authoritative command list; `FakeESP` in `link.py` mirrors it. Firmware boots **stopped** with compiled-in defaults (gains 0.028/0/0.028, tilt_max 5°, ratio 0.15, sign +1, neutral 90°, d_center 150 mm, median 3, jump 50 mm, range 20–400 mm, period 30 ms); `bb-beam` pushes `N`, `K`, `G`, `F` from config on connect, so config stays the single source of truth (no EEPROM). These defaults are generic fallbacks, **not** the build's values: `d_center` 150 mm and the 20–400 mm range gate do not match the 1 cm cardboard beam (expected d_center ≈ 100–110 mm, readings ≈ 40–260 mm); the `beam` config values of Phase 3 step 1 replace them. Balancing needs `E` (decided 2026-12-11: no autostart).
+ASCII, `\n`-terminated, 115200 baud. The `.ino` header is the authoritative command list; `FakeESP` in `link.py` mirrors it. Firmware boots **stopped** with compiled-in defaults (gains 0.028/0/0.028, tilt_max 5°, ratio 0.15, sign +1, neutral 90°, d_center 150 mm, median 3, jump 50 mm, range 20–400 mm, period 30 ms); `bb-beam` sends `S`, then `N`, `K`, `F`, `G`, `T` from the `beam` config on connect (`link.beam_commands`, every reply must be `OK`), so config stays the single source of truth (no EEPROM). These defaults are generic fallbacks, **not** the build's values: `d_center` 150 mm and the 20–400 mm range gate do not match the 1 cm cardboard beam (expected d_center ≈ 100–110 mm, readings ≈ 40–260 mm); the `beam` config values of Phase 3 step 1 replace them. Balancing needs `E` (decided 2026-12-11: no autostart).
 
 | Laptop → ESP | Meaning |
 | --- | --- |
@@ -308,7 +308,7 @@ All thresholds live in config. The defaults are:
 
 1. Finish the prototype build (sensor in hand).
 2. ~~Flash firmware v1.0; bench check without the sensor~~ done 2026-12-19 (board only). Re-run `BB_PORT=/dev/ttyUSB0 uv run pytest tests/hw -v -s` with the HC-SR04 and servo wired (rod unhooked): servo moves on `A`/`C`/`SWEEP`, sensor report, enabled loop rate with servo writes.
-3. `bb-beam`: telemetry → run CSV, push `N`/`K`/`G`/`F` from a `beam` config section (start values: Phase 3 step 1), live plot.
+3. ~~`bb-beam`: telemetry → run CSV, push config, live plot~~ done 2026-12-19 (tested against FakeESP only).
 4. Build the cardboard beam; characterise the sensor (incl. the rail-echo check). ~~Phase 3 beam sim~~ done 2026-12-19 (estimates; gate PASS).
 
 ## 11. Open items
