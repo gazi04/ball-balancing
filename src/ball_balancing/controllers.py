@@ -7,6 +7,8 @@ loop runs.
 
 import numpy as np
 
+from .filters import BeamFilter
+
 
 class PID:
     """One axis. Output = tilt in degrees; positive tilt accelerates the ball toward +x.
@@ -83,6 +85,17 @@ class BeamLoop:
         self.d_center = d_center_mm
         self.target = target_mm
         self.reset()
+
+    @classmethod
+    def from_config(cls, beam):
+        """From the config `beam` section (same values bb-beam pushes to the ESP)."""
+        f = beam["filter"]
+        return cls(
+            PID.from_config(beam["pid"]),
+            BeamFilter(f["median_n"], f["jump_mm"], f["min_mm"], f["max_mm"]),
+            beam["d_center_mm"],
+            beam["target_mm"],
+        )
 
     def reset(self):
         self.filt.reset()

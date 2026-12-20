@@ -35,7 +35,49 @@ DEFAULT_CONFIG = {
         "servo_res_deg": 0.1,
         "processing_ms": 5.0,
     },
-    "plate_width_mm": 250,  # sim travel limit (±width/2); beam values come in plan Phase 3
+    "plate_width_mm": 250,  # camera-era sim travel limit (±width/2); the beam uses beam.travel_mm
+    # 1D beam (plan Phase 3 step 1; geometry from docs/1d-prototype-build-specs.md). All TBD
+    # until measured in Phase 4. bb-beam pushes these to the ESP (link.beam_commands).
+    "beam": {
+        "neutral_deg": 90.0,  # servo angle with the beam level (N; calibrate with A)
+        "linkage_ratio": 0.15,  # beam deg per servo deg = horn radius / 8 cm tab distance
+        "sign": 1,  # +1 / -1: makes +tilt pull the tab down (open-loop sign check)
+        "d_center_mm": 105.0,  # sensor reading with the ball at the pivot: x = d - d_center
+        "travel_mm": [-70.0, 150.0],  # ball x limits around the pivot (asymmetric)
+        "target_mm": 0.0,  # setpoint (T); 0 = pivot
+        "filter": {  # F: firmware BeamFilter + loop period
+            "median_n": 3,
+            "jump_mm": 50.0,
+            "min_mm": 30.0,  # range gate; expected readings ~40-260 mm
+            "max_mm": 300.0,
+            "period_ms": 30,  # loop = sensor period, 25-100 ms
+        },
+        "pid": {  # G + K's tilt limit; same keys as the camera `pid` (PID.from_config)
+            "kp": 0.028,
+            "ki": 0.0,
+            "kd": 0.028,
+            "d_cutoff_hz": 5.0,
+            "tilt_max_deg": 8.0,  # ears stop the beam at ~±10°
+            "i_max_deg": 2.0,
+            "i_zone_mm": 20.0,
+        },
+        # Beam simulation (sim/model.py SimParams.from_beam_config). ESTIMATES until Phase 4
+        # measures them: noise/outliers from still-ball runs, delay + tau from the step test.
+        "sim": {
+            "ball": "pingpong",  # or "solid"
+            "delay_ms": 5.0,  # echo + compute + servo onset; PWM frame and sampling are simulated
+            "noise_mm": 2.0,  # ultrasonic noise on a round ball, 1 sigma
+            "outlier_rate": 0.03,  # readings replaced by a random 0-400 mm echo
+            "dropout_rate": 0.02,  # readings with no echo
+            "friction_per_s": 0.0,
+            "servo_rate_dps": 600.0,  # SG90 ~0.1 s / 60 deg
+            "servo_tau_s": 0.03,
+            "servo_deadband_deg": 0.5,
+            "servo_res_deg": 0.1,
+            "servo_frame_ms": 20.0,  # 50 Hz PWM: new width latched once per frame (measured)
+            "tilt_limit_deg": 10.0,  # beam hits the ear tops
+        },
+    },
 }
 
 
@@ -53,7 +95,7 @@ def load_config(path=CONFIG_PATH):
     cfg = copy.deepcopy(DEFAULT_CONFIG)  # deep: callers may mutate nested dicts
     path = Path(path)
     if path.exists():
-        # deep merge: a partial section (e.g. only pid.kp) keeps the other defaults
+        # deep merge: a partial section (e.g. only beam.d_center_mm) keeps the other defaults
         _merge(cfg, json.loads(path.read_text()))
     return cfg
 

@@ -21,5 +21,46 @@
     "servo_res_deg": 0.1,
     "processing_ms": 5.0
   },
-  "plate_width_mm": 250
+  "plate_width_mm": 250,
+  "beam": {
+    "neutral_deg": 90.0,
+    "linkage_ratio": 0.15,
+    "sign": 1,
+    "d_center_mm": 105.0,
+    "travel_mm": [
+      -70.0,
+      150.0
+    ],
+    "target_mm": 0.0,
+    "filter": {
+      "median_n": 3,
+      "jump_mm": 50.0,
+      "min_mm": 30.0,
+      "max_mm": 300.0,
+      "period_ms": 30
+    },
+    "pid": {
+      "kp": 0.028,
+      "ki": 0.0,
+      "kd": 0.028,
+      "d_cutoff_hz": 5.0,
+      "tilt_max_deg": 8.0,
+      "i_max_deg": 2.0,
+      "i_zone_mm": 20.0
+    },
+    "sim": {
+      "ball": "pingpong",
+      "delay_ms": 5.0,
+      "noise_mm": 2.0,
+      "outlier_rate": 0.03,
+      "dropout_rate": 0.02,
+      "friction_per_s": 0.0,
+      "servo_rate_dps": 600.0,
+      "servo_tau_s": 0.03,
+      "servo_deadband_deg": 0.5,
+      "servo_res_deg": 0.1,
+      "servo_frame_ms": 20.0,
+      "tilt_limit_deg": 10.0
+    }
+  }
 }
