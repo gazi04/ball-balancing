@@ -8,7 +8,7 @@ import queue
 import threading
 import time
 
-from .controllers import PID, BeamLoop
+from .controllers import F_ENABLED, F_INVALID, F_OUTLIER, F_WATCHDOG, PID, BeamLoop
 from .filters import MEDIAN_MAX, BeamFilter
 
 FW_VERSION = "1.0"  # firmware version this code expects
@@ -46,9 +46,9 @@ def parse_d(text):
 
 
 class Link:
-    def __init__(self, port, baud=115200, ready_timeout=4.0):
+    def __init__(self, port, baud=115200, ready_timeout=4.0, fake=None):
         if port == "fake":
-            self._ser = FakeESP()
+            self._ser = fake or FakeESP()  # pass FakeESP(sensor=...) for telemetry
         else:
             import serial
 
@@ -128,12 +128,24 @@ class Link:
 class FakeESP:
     """In-process stand-in for firmware/ball_balancing (v1.0): same commands, checks and
     reply formats, same compiled-in defaults, and the same filter + PID for `R` (via
-    BeamLoop). It has no sensor, so it sends no `D` telemetry, and SWEEP finishes at once.
+    BeamLoop). SWEEP finishes at once.
+
+    Telemetry is opt-in: with `sensor(t_s) -> dist_mm` (-1 = no echo) it sends a `D` line
+    every loop period like the firmware's processSample (live filter + PID, 200 ms watchdog
+    on accepted readings, enabled bit). Without a sensor it sends no `D` lines. There is no
+    plant: the servo command goes nowhere.
     """
 
-    def __init__(self):
+    WATCHDOG_MS = 200
+
+    def __init__(self, sensor=None):
         self._out = queue.Queue()
         self._t0 = time.monotonic()
+        self._lock = threading.Lock()  # reader thread (ticks) vs writer (commands)
+        self.sensor = sensor
+        self._next_tick_ms = 0.0
+        self._last_accepted_ms = 0
+        self._watchdog = False
         self.enabled = False
         self.neutral, self.ratio, self.sign, self.period_ms = 90.0, 0.15, 1, 30.0
         self.servo_deg = self.neutral
@@ -162,10 +174,13 @@ class FakeESP:
             return f"PONG {self._ms()} {FW_VERSION}"
         if cmd == "E" and n == 0:
             self.live.pid.reset()
+            self._watchdog = False
+            self._last_accepted_ms = self._ms()
             self.enabled = True
             return "OK E"
         if cmd == "S" and n == 0:
             self.enabled = False
+            self._watchdog = False
             for b in loops:
                 b.reset()
             self.servo_deg = self.neutral
@@ -221,15 +236,46 @@ class FakeESP:
             return f"ERR bad: {line}"
         return f"ERR unknown: {line}"
 
+    def _tick(self, t_ms):
+        """One sample, as processSample in the firmware."""
+        dist = float(self.sensor(t_ms / 1000.0))
+        flags = self.live.step(dist, self.period_ms / 1000.0)
+        if not flags & (F_INVALID | F_OUTLIER):
+            self._last_accepted_ms = t_ms
+        if self.enabled:
+            flags |= F_ENABLED
+            if t_ms - self._last_accepted_ms > self.WATCHDOG_MS:
+                if not self._watchdog:
+                    self.servo_deg = self.neutral
+                    self.live.pid.reset()
+                    self._watchdog = True
+                flags |= F_WATCHDOG
+            elif not flags & (F_INVALID | F_OUTLIER):
+                self._watchdog = False
+                self.servo_deg = self.neutral + self.sign * self.live.u / self.ratio
+        b = self.live
+        return f"D {t_ms} {dist:.1f} {b.x:.2f} {b.v:.2f} {b.u:.3f} {flags}"
+
+    def _due_telemetry(self):
+        now = self._ms()
+        while self._next_tick_ms <= now:
+            t = int(self._next_tick_ms)
+            self._next_tick_ms += self.period_ms
+            self._out.put((self._tick(t) + "\n").encode())
+
     def write(self, data):
-        for line in data.decode().splitlines():
-            reply = self._reply(line.strip("\r"))
-            if reply:
-                self._out.put((reply + "\n").encode())
+        with self._lock:
+            for line in data.decode().splitlines():
+                reply = self._reply(line.strip("\r"))
+                if reply:
+                    self._out.put((reply + "\n").encode())
 
     def readline(self):
+        if self.sensor is not None:
+            with self._lock:
+                self._due_telemetry()
         try:
-            return self._out.get(timeout=0.05)
+            return self._out.get(timeout=0.01 if self.sensor is not None else 0.05)
         except queue.Empty:
             return b""
 

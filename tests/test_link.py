@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from ball_balancing.controllers import PID, BeamLoop
@@ -88,3 +90,31 @@ def test_parse_d():
         "t_ms": 120, "dist_mm": -1.0, "x_mm": 2.5, "v_mm_s": -3.1, "u_deg": 0.125, "flags": 17}
     for bad in ("D 120 1 2", "D x 1 2 3 4 5", "OK T 1", ""):
         assert parse_d(bad) is None
+
+
+def test_fake_without_sensor_sends_no_telemetry(link):
+    assert link.expect("D", timeout=0.2) is None
+
+
+def test_fake_telemetry_period_and_watchdog():
+    from ball_balancing.link import FakeESP, parse_d
+
+    lk = Link("fake", fake=FakeESP(sensor=lambda t: -1.0))  # never an echo
+    try:
+        stopped = [parse_d(lk.expect("D")[1]) for _ in range(5)]
+        assert all(d["flags"] == 1 for d in stopped)  # invalid, not enabled
+        assert [b["t_ms"] - a["t_ms"] for a, b in zip(stopped, stopped[1:])] == [30] * 4
+        lk.send("E")
+        assert lk.expect("OK")[1] == "OK E"
+        t_on = parse_d(lk.expect("D")[1])["t_ms"]
+        time.sleep(0.35)
+        late = [parse_d(t) for _, t in list(_drain(lk)) if t.startswith("D ")]
+        late = [d for d in late if d["t_ms"] - t_on > 240]
+        assert late and all(d["flags"] == 1 | 8 | 16 for d in late)
+    finally:
+        lk.close()
+
+
+def _drain(lk):
+    while not lk.lines.empty():
+        yield lk.lines.get_nowait()
