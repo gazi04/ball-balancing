@@ -21,22 +21,23 @@ uv run pytest                             # all tests (no hardware needed)
 uv run pytest tests/test_sim.py::test_name   # single test
 BB_PORT=/dev/ttyUSB0 uv run pytest tests/hw -v -s   # firmware bench test on the real ESP (skipped without BB_PORT)
 
-uv run bb-sim [--save]                    # Phase 2 gain study (camera loop); figures -> docs/figures/, --save writes pid gains to config.json
+uv run bb-sim [--save]                    # Phase 2 gain study (camera loop); figures -> docs/figures/sim_*, --save writes pid gains to config.json
+uv run bb-sim --beam [--save]             # Phase 3 beam study; figures -> docs/figures/beam_*, --save writes beam.pid (only if the gate passes)
 uv run bb-latency [--n 1000] [--port fake] [--save]   # serial RTT to the ESP; --save writes latency_ms.serial_rtt
 
 arduino-cli compile firmware/ball_balancing
 arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing   # FQBN esp8266:esp8266:nodemcuv2 (sketch.yaml)
 ```
 
-`bb-latency` needs the ESP (or `--port fake`). `bb-sim` and tests are pure software. Planned: `bb-beam` (1D telemetry logger / tuner), beam mode for the sim.
+`bb-latency` needs the ESP (or `--port fake`). `bb-sim` and tests are pure software. Planned: `bb-beam` (1D telemetry logger / tuner).
 
 ## Architecture
 
-**Config is the single source of truth for hardware values.** `config.py` defines `DEFAULT_CONFIG`; `load_config()` deep-copies defaults and overlays `config.json` at the repo root (`REPO_ROOT` is derived from the package path, not cwd). `config.json` is gitignored local calibration; `config.example.json` is the committed template. Tools write measured results back (`bb-latency --save` → `latency_ms.serial_rtt`, `bb-sim --save` → `pid`). Never hard-code port, pins, neutral, linkage ratio, sign, tilt limit, `d_center`, filter settings, gains, etc. Beam values go in their own config section; the camera-era `sim`/`pid`/`latency_ms` stay untouched for the comparison.
+**Config is the single source of truth for hardware values.** `config.py` defines `DEFAULT_CONFIG`; `load_config()` deep-copies defaults and overlays `config.json` at the repo root (`REPO_ROOT` is derived from the package path, not cwd). `config.json` is gitignored local calibration; `config.example.json` is the committed template. Tools write measured results back (`bb-latency --save` → `latency_ms.serial_rtt`, `bb-sim --save` → `pid`). Never hard-code port, pins, neutral, linkage ratio, sign, tilt limit, `d_center`, filter settings, gains, etc. Beam values live in the `beam` section (`neutral_deg`, `linkage_ratio`, `sign`, `d_center_mm`, `travel_mm`, `target_mm`, `filter{}` = `F` args, `pid{}` = `G` args + `tilt_max_deg`); `BeamLoop.from_config(beam)` builds the Python twin. `load_config` deep-merges, so config.json may hold a partial section. The camera-era `sim`/`pid`/`latency_ms`/`plate_width_mm` stay untouched for the comparison.
 
 **Controllers (`controllers.py`) are pure:** no I/O, no clock, caller passes `dt`. They operate on floats or numpy arrays (one independent controller per element), so `sim/` runs many gain sets vectorised with the exact same class the hardware loop uses. Output is **tilt in degrees**, never servo degrees; tilt→servo conversion (`neutral + sign·tilt/linkage_ratio`) belongs only in the actuator layer (firmware). The firmware's C++ PID is a line-by-line port of `controllers.PID` (which exposes `u_raw`, the pre-clamp output, for the clamp flag).
 
-**Simulation (`sim/model.py`, `sim/study.py`):** one axis at 2 ms steps (currently set up for the camera loop; beam parameters are plan Phase 3) — 30 Hz camera sampling + noise, pure loop delay (from `latency_ms.servo + sim.processing_ms`), servo lag/rate/deadband/resolution, linkage-ratio error, ball `x'' = k·g·sin(tilt)`. All inputs vectorised. `analysis/metrics.py` computes step metrics (settle, overshoot, residual, SSE) on `(frames,)` or `(frames, N)` arrays.
+**Simulation (`sim/model.py`, `sim/study.py`):** one axis at 2 ms steps; a shared plant (`_run`: pure loop delay, servo dead band/resolution, optional PWM-frame latch `servo_frame_s`, lag/rate, linkage-ratio error, tilt limit, ball `x'' = k·g·sin(tilt)`, travel limits → `fell`) with two front ends: `simulate` (camera, Phase 2: 30 Hz + Gaussian noise, `SimParams.from_config` from `sim`/`latency_ms`) and `simulate_beam` (Phase 3: ultrasonic `d = x + d_center` + noise/outliers/dropouts → the firmware twin `BeamLoop`, `SimParams.from_beam_config` from `beam`/`beam.sim`). `BeamFilter`/`BeamLoop` take arrays (one column per run) via a separate array path; the scalar path stays firmware-identical and `tests/test_filters.py` checks array == scalar per column. Study functions take a runner (`camera_runner`, `beam_runner`). Don't run plain `bb-sim` casually: it overwrites the committed `sim_*` figures (the camera numbers must stay reproducible — `simulate` is unchanged). `--save` writes the whole merged config to `config.json`, so defaults later changed in `config.py` (e.g. `beam.sim`) are then shadowed by `config.json`. All inputs vectorised. `analysis/metrics.py` computes step metrics (settle, overshoot, residual, SSE) on `(frames,)` or `(frames, N)` arrays.
 
 **Digital twin (planned, plan D6/§3.1):** the calibrated sim stepped by the ESP's `D` telemetry (`twin.py`): ESP `t_ms` as time base, driven by the real `u_deg`, observer-corrected; one-step residual `x − x̂` for monitoring. Laptop-side and diagnostic only — the ESP loop never depends on it. Same code runs live and on logged CSVs (replay, fault injection).
 

@@ -25,7 +25,7 @@ Sources:
 | Phase 2 (sim + gain study) | done for the **camera loop** (30 fps, 114.5 ms) | `sim/model.py`, `sim/study.py`, `docs/figures/sim_*`. Same plant equation as the beam; must be re-run with beam parameters (Phase 3) |
 | Design | decided; scope OK'd by the professor (2026-12-19) | 1D update §3–§5; D1–D6 below; mechanics in `docs/1d-prototype-build-specs.md` (1 cm cardboard) |
 | Beam hardware | **sensor in hand**; prototype build in progress (not finished, 2026-12-19) | NodeMCU, SG90, **HC-SR04** (5 V → 1 kΩ/2 kΩ divider on ECHO) |
-| Phase 3 (beam sim, `beam` config section) | not started | build-spec numbers to use: Phase 3 step 1 |
+| Phase 3 (beam sim, `beam` config section) | **done with estimated parameters (2026-12-19); gate PASS** — re-run after Phase 4 measurements | `bb-sim --beam`: Kp 0.0742, Ki 0.01, Kd 0.0413 (in local `config.json` `beam.pid`), settles 0.81 s from +80 mm, delay margin 115 ms, push 200 mm/s → 47 mm / 0.92 s; figures `docs/figures/beam_*`. Config: `beam` section + `beam.sim` estimates |
 | Firmware v1.0 | **flashed and bench-tested on the NodeMCU (2026-12-19), no sensor/servo wired**: `tests/hw/test_firmware.py` 23 passed, 1 skipped (enabled loop rate needs the sensor). Loop 30.0 ms, 0 % late; parity `R` vs `BeamLoop` worst 0.00004°; watchdog OK. Finding: a servo write blocks up to one 20 ms PWM frame (ESP8266 core), so SWEEP skips every other sample (stopped only; the control loop should fit — confirm with the sensor) | `firmware/ball_balancing/`: HC-SR04 (interrupt echo timing), range + median + jump gate, PID port, watchdog, all §4 commands. Python twins: `filters.BeamFilter`, `controllers.BeamLoop`, `FakeESP`; replay parity checked against `FakeESP` in tests |
 | `bb-beam` logger | not started | next (Phase 4 step 1) |
 | Calendar | re-baselined | §5, proposed 2026-12-11. The Dec 20 gate needs `bb-beam` (sensor characterisation) — at risk |
@@ -175,7 +175,9 @@ Camera lock + newest-frame capture, `runlog.py`, `link.py` + `FakeESP`, firmware
 Plant `ẍ = k_b·g·sin θ`, servo lag/rate/deadband/resolution, pure delay, noise, vectorised gain study, figures `docs/figures/sim_*`. The loop-shaping table (PD on `k_b/s²`, ω_c ≈ 3 rad/s → Kp ≈ Kd ≈ 0.028) and the delay-margin study carry over to the beam with new parameters.
 
 ### Phase 3 — Beam simulation (1D update §5.2, §6)
-1. Config: a `beam` section — sensor rate, `d_center_mm`, travel, linkage ratio, ball, noise model, filter settings, and the beam `pid` block. The camera-era `sim`/`pid`/`latency_ms` values stay as they are (report comparison). Starting values from `docs/1d-prototype-build-specs.md` §5–§6 (all TBD until measured):
+**Status (2026-12-19): done with estimates, gate PASS.** `sim.model.simulate_beam` runs the firmware twin `controllers.BeamLoop` (array-capable `BeamFilter` + PID, same class as the parity tests) on the shared plant: 33 Hz sampling, 5 ms delay estimate + 20 ms servo PWM frame (measured), noise 2 mm, 3 % outliers (uniform 0–400 mm), 2 % dropouts, travel −70 … +150 mm, ±10° ear limit. Results (`bb-sim --beam`, `logs/*_sim-beam/summary.json`): robust gains Kp 0.0742 / Ki 0.01 / Kd 0.0413, settle 0.81 s, robust with +30 ms and linkage ±30 %, the chosen gains stay stable up to 120 ms of delay (115 ms margin over the 5 ms estimate). Camera comparison (`beam_delay_margin.png`): the camera loop already spends 120 ms on delay; its slower gains tolerate 250 ms (130 ms margin). The beam's gain is speed: 0.81 s settling vs 1.10 s for the camera gains, and the best any gains can do is ≈ 0.6 s at the beam's delay vs ≈ 0.85 s at the camera's. Median 3 vs 1: 25/25 vs 19/25 noise×outlier cases settle (σ 0–8 mm × 0–20 %); σ 8 mm is the limit. **Risk for Phase 4:** at σ 2 mm the tilt jitters 1.0° RMS (≈ 7° servo) — watch for servo chatter; levers: lower `d_cutoff_hz`, smaller Kd, Kalman (Phase 6). Re-run with measured σ / outlier rate / τ / ratio before tuning on hardware.
+
+1. Config: a `beam` section (**done 2026-12-19**; `DEFAULT_CONFIG["beam"]`, beam sim parameters are added with step 2) — sensor rate, `d_center_mm`, travel, linkage ratio, ball, noise model, filter settings, and the beam `pid` block. The camera-era `sim`/`pid`/`latency_ms` values stay as they are (report comparison). Starting values from `docs/1d-prototype-build-specs.md` §5–§6 (all TBD until measured):
 
    | Key | Start value | Reason |
    | --- | --- | --- |
@@ -307,7 +309,7 @@ All thresholds live in config. The defaults are:
 1. Finish the prototype build (sensor in hand).
 2. ~~Flash firmware v1.0; bench check without the sensor~~ done 2026-12-19 (board only). Re-run `BB_PORT=/dev/ttyUSB0 uv run pytest tests/hw -v -s` with the HC-SR04 and servo wired (rod unhooked): servo moves on `A`/`C`/`SWEEP`, sensor report, enabled loop rate with servo writes.
 3. `bb-beam`: telemetry → run CSV, push `N`/`K`/`G`/`F` from a `beam` config section (start values: Phase 3 step 1), live plot.
-4. Build the cardboard beam; characterise the sensor (incl. the rail-echo check); Phase 3 beam sim.
+4. Build the cardboard beam; characterise the sensor (incl. the rail-echo check). ~~Phase 3 beam sim~~ done 2026-12-19 (estimates; gate PASS).
 
 ## 11. Open items
 
