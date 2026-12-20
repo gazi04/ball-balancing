@@ -35,9 +35,17 @@ class BeamFilter:
         self.buf = []
         self.rejects = 0
         self.last = None
+        self._v = None  # state of the array path (one column per simulation)
 
     def update(self, d):
-        """d in mm (None or -1 = no echo) -> (status, filtered distance or None)."""
+        """d in mm (None or -1 = no echo) -> (status, filtered distance or None).
+
+        d may also be an array (N columns, e.g. N simulations): then status is an int
+        array and the distance a float array with NaN where nothing was accepted. Each
+        column behaves exactly like its own scalar filter (tests/test_filters.py).
+        """
+        if isinstance(d, np.ndarray) and d.ndim > 0:
+            return self._update_array(d)
         if d is None or not (self.min_mm <= d <= self.max_mm):
             return INVALID, None
         self.buf.append(d)
@@ -50,3 +58,27 @@ class BeamFilter:
         self.rejects = 0
         self.last = m
         return ACCEPTED, m
+
+    def _update_array(self, d):
+        d = np.asarray(d, float)
+        n = d.shape[0]
+        if self._v is None:
+            self._v = {"buf": np.full((self.median_n, n), np.nan), "idx": np.zeros(n, int),
+                       "last": np.full(n, np.nan), "rej": np.zeros(n, int)}
+        v = self._v
+        status = np.full(n, INVALID)
+        out = np.full(n, np.nan)
+        ok = (d >= self.min_mm) & (d <= self.max_mm)  # NaN / -1 -> False
+        cols = np.flatnonzero(ok)
+        if cols.size == 0:
+            return status, out
+        v["buf"][v["idx"][cols], cols] = d[cols]  # ring buffer: order doesn't matter for a median
+        v["idx"][cols] = (v["idx"][cols] + 1) % self.median_n
+        m = np.nanmedian(v["buf"][:, cols], axis=0)
+        last, rej = v["last"][cols], v["rej"][cols]
+        gate = ~np.isnan(last) & (np.abs(m - last) > self.jump_mm) & (rej < MAX_REJECTS)
+        status[cols] = np.where(gate, OUTLIER, ACCEPTED)
+        v["rej"][cols] = np.where(gate, rej + 1, 0)
+        v["last"][cols] = np.where(gate, last, m)
+        out[cols] = np.where(gate, np.nan, m)
+        return status, out
