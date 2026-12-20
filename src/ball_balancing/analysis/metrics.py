@@ -35,3 +35,57 @@ def step_metrics(t, x, target=0.0, band_mm=BAND_MM, tail_s=TAIL_S):
         "residual_mm": np.abs(e[tail]).max(axis=0),
         "sse_mm": np.abs(e[tail]).mean(axis=0),
     }
+
+
+# Telemetry flag bits (firmware / controllers.F_*), repeated here to keep metrics import-free.
+_F_INVALID, _F_OUTLIER, _F_CLAMP, _F_ENABLED = 1, 2, 4, 16
+
+
+def loop_stats(t_ms, period_ms):
+    """Loop rate from the ESP's D timestamps (plan §6 "Loop rate").
+
+    late_frac  fraction of intervals > 1.5 x the nominal period
+    missing    samples estimated lost from the gaps (dropped telemetry or skipped ticks)
+    """
+    t = np.asarray(t_ms, float)
+    if t.size < 2:
+        return {"n": int(t.size)}
+    gaps = np.diff(t)
+    return {
+        "n": int(t.size),
+        "duration_s": float((t[-1] - t[0]) / 1000),
+        "rate_hz": float(1000 * (t.size - 1) / (t[-1] - t[0])) if t[-1] > t[0] else 0.0,
+        "period_median_ms": float(np.median(gaps)),
+        "period_max_ms": float(gaps.max()),
+        "late_frac": float(np.mean(gaps > 1.5 * period_ms)),
+        "missing": int(np.sum(np.maximum(np.round(gaps / period_ms) - 1, 0))),
+    }
+
+
+def sensor_stats(dist_mm, flags):
+    """Sensor quality and flag fractions (plan §6 "Sensor quality", "Control effort").
+
+    Distance stats use valid readings only; their std is the sensor noise only when the
+    ball is held still.
+    """
+    d = np.asarray(dist_mm, float)
+    f = np.asarray(flags, int)
+    if d.size == 0:
+        return {"n": 0}
+    valid = d[(f & _F_INVALID) == 0]
+    out = {
+        "n": int(d.size),
+        "invalid_frac": float(np.mean(f & _F_INVALID > 0)),
+        "outlier_frac": float(np.mean(f & _F_OUTLIER > 0)),
+        "clamp_frac": float(np.mean(f & _F_CLAMP > 0)),
+        "enabled_frac": float(np.mean(f & _F_ENABLED > 0)),
+        "valid_n": int(valid.size),
+    }
+    if valid.size:
+        out.update({
+            "dist_mean_mm": float(valid.mean()),
+            "dist_std_mm": float(valid.std(ddof=1)) if valid.size > 1 else 0.0,
+            "dist_min_mm": float(valid.min()),
+            "dist_max_mm": float(valid.max()),
+        })
+    return out
