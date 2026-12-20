@@ -39,11 +39,22 @@ DEFAULT_CONFIG = {
 }
 
 
+def _merge(dst, src):
+    """Overlay src onto dst in place: nested dicts merge, everything else replaces."""
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            _merge(dst[k], v)
+        else:
+            dst[k] = v
+    return dst
+
+
 def load_config(path=CONFIG_PATH):
     cfg = copy.deepcopy(DEFAULT_CONFIG)  # deep: callers may mutate nested dicts
     path = Path(path)
     if path.exists():
-        cfg.update(json.loads(path.read_text()))
+        # deep merge: a partial section (e.g. only pid.kp) keeps the other defaults
+        _merge(cfg, json.loads(path.read_text()))
     return cfg
 
 
