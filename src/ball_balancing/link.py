@@ -14,6 +14,37 @@ from .filters import MEDIAN_MAX, BeamFilter
 FW_VERSION = "1.0"  # firmware version this code expects
 
 
+def beam_commands(beam):
+    """Config `beam` section -> the lines that set the ESP up, in push order (protocol §4).
+
+    N, K, F (resets the filter), G (6-argument form), T. The firmware answers each with
+    `OK ...` or `ERR bad: ...`; the caller checks the replies.
+    """
+    f, p = beam["filter"], beam["pid"]
+    return [
+        f"N {beam['neutral_deg']}",
+        f"K {beam['linkage_ratio']} {int(beam['sign'])} {p['tilt_max_deg']} {beam['d_center_mm']}",
+        f"F {int(f['median_n'])} {f['jump_mm']} {f['min_mm']} {f['max_mm']} {int(f['period_ms'])}",
+        f"G {p['kp']} {p['ki']} {p['kd']} {p['d_cutoff_hz']} {p['i_max_deg']} {p['i_zone_mm']}",
+        f"T {beam['target_mm']}",
+    ]
+
+
+D_FIELDS = ("t_ms", "dist_mm", "x_mm", "v_mm_s", "u_deg", "flags")
+
+
+def parse_d(text):
+    """Telemetry line `D <t_ms> <dist_mm> <x_mm> <v_mm_s> <u_deg> <flags>` -> dict, else None."""
+    p = text.split()
+    if len(p) != 7 or p[0] != "D":
+        return None
+    try:
+        return {"t_ms": int(p[1]), "dist_mm": float(p[2]), "x_mm": float(p[3]),
+                "v_mm_s": float(p[4]), "u_deg": float(p[5]), "flags": int(p[6])}
+    except ValueError:
+        return None
+
+
 class Link:
     def __init__(self, port, baud=115200, ready_timeout=4.0):
         if port == "fake":

@@ -79,3 +79,12 @@ def test_replay_matches_python_beamloop(link):
 
 def test_expect_times_out(link):
     assert link.expect("PONG", timeout=0.1) is None
+
+
+def test_parse_d():
+    from ball_balancing.link import parse_d
+
+    assert parse_d("D 120 -1.0 2.50 -3.10 0.125 17") == {
+        "t_ms": 120, "dist_mm": -1.0, "x_mm": 2.5, "v_mm_s": -3.1, "u_deg": 0.125, "flags": 17}
+    for bad in ("D 120 1 2", "D x 1 2 3 4 5", "OK T 1", ""):
+        assert parse_d(bad) is None

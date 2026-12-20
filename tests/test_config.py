@@ -4,6 +4,7 @@ import pytest
 
 from ball_balancing.config import DEFAULT_CONFIG, REPO_ROOT, load_config
 from ball_balancing.controllers import BeamLoop
+from ball_balancing.link import Link, beam_commands
 
 
 def test_missing_file_gives_defaults(tmp_path):
@@ -37,6 +38,38 @@ def test_load_does_not_mutate_defaults(tmp_path):
 def test_example_config_beam_matches_defaults():
     example = json.loads((REPO_ROOT / "config.example.json").read_text())
     assert example["beam"] == DEFAULT_CONFIG["beam"]
+
+
+def test_beam_commands_fit_firmware_line_buffer():
+    for line in beam_commands(DEFAULT_CONFIG["beam"]):
+        assert len(line) < 96  # firmware lineBuf[96]
+
+
+def test_beam_commands_accepted_by_fake_esp():
+    """FakeESP applies the firmware's argument checks, so exact OK echoes mean the
+    default beam values are legal for firmware v1.0."""
+    expected = [
+        "OK N 90.0",
+        "OK K 0.1500 1 8.00 105.0",
+        "OK F 3 50.0 30.0 300.0 30",
+        "OK G 0.0280 0.0000 0.0280 5.00 2.00 20.0",
+        "OK T 0.0",
+    ]
+    link = Link("fake")
+    try:
+        for line, want in zip(beam_commands(DEFAULT_CONFIG["beam"]), expected, strict=True):
+            link.send(line)
+            assert link.lines.get(timeout=1.0)[1] == want
+    finally:
+        link.close()
+
+
+def test_beam_commands_use_int_fields():
+    beam = json.loads(json.dumps(DEFAULT_CONFIG["beam"]))
+    beam["sign"], beam["filter"]["median_n"], beam["filter"]["period_ms"] = -1.0, 5.0, 40.0
+    cmds = beam_commands(beam)
+    assert cmds[1].split()[2] == "-1"
+    assert cmds[2].split()[1] == "5" and cmds[2].split()[5] == "40"
 
 
 def test_beamloop_from_config():
