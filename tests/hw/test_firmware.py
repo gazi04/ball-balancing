@@ -1,8 +1,10 @@
-"""Bench test of firmware v1.0 on the real ESP8266 (plan §7 "Firmware tests").
+"""Bench test of firmware v1.0 on the real board (plan §7 "Firmware tests").
 
-Run manually with the board connected (skipped otherwise):
+Same test for both sketches (same protocol): Arduino Uno (`firmware/ball_balancing_uno`,
+first choice) or ESP8266 NodeMCU (`firmware/ball_balancing`, fallback). Run manually with
+the board connected (skipped otherwise):
 
-    BB_PORT=/dev/ttyUSB0 uv run pytest tests/hw -v -s
+    BB_PORT=/dev/ttyUSB0 uv run pytest tests/hw -v -s    # Uno (CH340 clone; genuine Uno: /dev/ttyACM0) or NodeMCU
 
 Safe for the bench: the servo moves only a few degrees around 90 (C, A 95, N, SWEEP
 ±30°). Run it BEFORE the servo is linked to the beam, or with the push rod unhooked:
@@ -30,7 +32,7 @@ PERIOD_MS = 30  # firmware default loop period
 
 @pytest.fixture(scope="module")
 def link():
-    lk = Link(PORT)  # opening resets the ESP; waits for READY
+    lk = Link(PORT)  # opening resets the board; waits for READY
     yield lk
     lk.send("S")
     lk.close()
@@ -148,8 +150,9 @@ def test_sweep_is_non_blocking(link):
     print(f"\n  SWEEP took {took:.2f} s, {len(d)} D lines meanwhile")
     assert done == "OK SWEEP"
     assert 1.5 < took < 3.0
-    # Each servo write blocks until the next 20 ms PWM frame (ESP8266 core), so during
-    # SWEEP every other sample is skipped (gaps ~60 ms). Fine while stopped; it must not stall.
+    # ESP8266: each servo write blocks until the next 20 ms PWM frame, so during SWEEP every
+    # other sample is skipped (gaps ~60 ms). Uno: writes do not block (gaps ~30 ms).
+    # Fine while stopped either way; it must not stall.
     gaps = [b - a for a, b in zip(d, d[1:])]
     assert gaps and max(gaps) <= 3 * PERIOD_MS, "telemetry stalled during SWEEP"
 

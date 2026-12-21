@@ -24,7 +24,8 @@ Sources:
 | Phase 1 (camera pipeline, logging, link, latency) | done — **camera part no longer in the system** | Built when the plan was camera-based. Still useful: `runlog.py`, `link.py` + `FakeESP`, firmware **v0.2** bench commands (`?`, `LED`, `A`, `C`, `SWEEP`, `READY`, µs output), and the **measured camera loop delay** (serial RTT 4.6 ms, camera 81.2 ms, full camera loop 114.5 ms median) — the report's argument for the ultrasonic sensor |
 | Phase 2 (sim + gain study) | done for the **camera loop** (30 fps, 114.5 ms) | `sim/model.py`, `sim/study.py`, `docs/figures/sim_*`. Same plant equation as the beam; must be re-run with beam parameters (Phase 3) |
 | Design | decided; scope OK'd by the professor (2026-12-19) | 1D update §3–§5; D1–D6 below; mechanics in `docs/1d-prototype-build-specs.md` (1 cm cardboard) |
-| Beam hardware | **sensor in hand**; prototype build in progress (not finished, 2026-12-19) | NodeMCU, SG90, **HC-SR04** (5 V → 1 kΩ/2 kΩ divider on ECHO) |
+| Beam hardware | **sensor in hand**; prototype build almost finished (2026-12-20) | **Arduino Uno** first (2026-12-20; HC-SR04 direct, no divider), fallback NodeMCU + 1 kΩ/2 kΩ divider on ECHO; SG90, **HC-SR04** |
+| Uno firmware port | **written and compiled (2026-12-20), not yet on hardware** — flash 44 %, RAM 746 B (36 %) | `firmware/ball_balancing_uno/`, same protocol as v1.0 (1D update §5.1b); replies via `dtostrf` (byte-identity checked by `tests/hw` `test_replies` on the board). First use: sensor test on the beam |
 | Phase 3 (beam sim, `beam` config section) | **done with estimated parameters (2026-12-19); gate PASS** — re-run after Phase 4 measurements | `bb-sim --beam`: Kp 0.0742, Ki 0.01, Kd 0.0413 (in local `config.json` `beam.pid`), settles 0.81 s from +80 mm, delay margin 115 ms, push 200 mm/s → 47 mm / 0.92 s; figures `docs/figures/beam_*`. Config: `beam` section + `beam.sim` estimates |
 | Firmware v1.0 | **flashed and bench-tested on the NodeMCU (2026-12-19), no sensor/servo wired**: `tests/hw/test_firmware.py` 23 passed, 1 skipped (enabled loop rate needs the sensor). Loop 30.0 ms, 0 % late; parity `R` vs `BeamLoop` worst 0.00004°; watchdog OK. Finding: a servo write blocks up to one 20 ms PWM frame (ESP8266 core), so SWEEP skips every other sample (stopped only; the control loop should fit — confirm with the sensor) | `firmware/ball_balancing/`: HC-SR04 (interrupt echo timing), range + median + jump gate, PID port, watchdog, all §4 commands. Python twins: `filters.BeamFilter`, `controllers.BeamLoop`, `FakeESP`; replay parity checked against `FakeESP` in tests |
 | `bb-beam` logger | **done (2026-12-19)**, tested against FakeESP only | `beam.py`: config push with `OK` check, `telemetry.csv` / `events.csv` / `summary.json` (loop rate, sensor quality) / `plot.png`, live plot, terminal commands; `FakeESP(sensor=...)` sends telemetry. Calibration helpers not yet |
@@ -39,8 +40,11 @@ ball-balancing/
 ├── pyproject.toml              # scripts: bb-beam, bb-sim, bb-latency (serial RTT)
 ├── config.example.json         # committed template; config.json is gitignored
 ├── firmware/
-│   └── ball_balancing/         # arduino-cli sketch (name must match .ino): v1 = standalone 1D beam controller
-│       ├── ball_balancing.ino
+│   ├── ball_balancing/         # arduino-cli sketch (name must match .ino): v1 = standalone 1D beam controller (ESP8266, fallback)
+│   │   ├── ball_balancing.ino
+│   │   └── sketch.yaml
+│   └── ball_balancing_uno/     # Arduino Uno port of v1, same protocol (first choice since 2026-12-20)
+│       ├── ball_balancing_uno.ino
 │       └── sketch.yaml
 ├── src/ball_balancing/
 │   ├── config.py               # load / save, defaults (beam section)
@@ -84,6 +88,10 @@ ball-balancing/
 
 **D5 — Firmware toolchain:** arduino-cli, FQBN `esp8266:esp8266:nodemcuv2`.
 `arduino-cli compile firmware/ball_balancing` / `arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing`.
+Uno (2026-12-20): FQBN `arduino:avr:uno` (`arduino-cli core install arduino:avr`),
+`arduino-cli compile firmware/ball_balancing_uno` / `arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing_uno` (the Uno in use is a CH340 clone on `/dev/ttyUSB0`; a genuine Uno is `/dev/ttyACM0`).
+
+**D7 — Arduino Uno first, ESP8266 as fallback (2026-12-20).** The HC-SR04 is a 5 V part; on the Uno it connects directly, with no divider that could fail and put 5 V on an ESP pin. WiFi is not used anyway. The Uno port is a **second sketch with the same protocol** (1D update §5.1b), so the laptop side does not change. The ESP sketch stays as it is. **Sync rule:** a change to the protocol, filter or PID goes into both sketches and `FakeESP` together. If the Uno results are bad for board reasons (loop rate, ISR jitter in the noise, resets), switch back to the ESP + divider.
 
 **D6 — Digital twin for optimization and monitoring.** The beam model (`sim/model.py`: ball, servo lag/rate/deadband, delay, sensor noise), once calibrated with measured data (Phase 4), is the system's digital twin. Used **offline** to optimise gains and compare controllers (Phase 6), and **online** to monitor the real beam: the laptop steps the twin with the ESP's telemetry and compares prediction with measurement (Phase 6b). It runs on the laptop only; the ESP control loop does not depend on it.
 
@@ -193,7 +201,7 @@ Plant `ẍ = k_b·g·sin θ`, servo lag/rate/deadband/resolution, pure delay, no
 - **Done when:** beam gains in config; figures `docs/figures/beam_*`; stable with delay + 30 ms margin at the assumed outlier rate.
 
 ### Phase 4 — Build, firmware, closed loop (go/no-go, main goal)
-**Hardware (build spec, 1D update §4):** sensor **HC-SR04** (chosen) → 1 kΩ/2 kΩ divider on ECHO (fallback: VL53L0X); build per the build spec §3–§6, horn set with `C` before fitting; mechanical checks of build spec §6 before any closed loop. Wiring: servo D1, TRIG D5, ECHO D6; separate 5 V ≥ 2 A, common GND, 470–1000 µF near the servo.
+**Hardware (build spec, 1D update §4):** sensor **HC-SR04** (chosen; ECHO direct on the Uno, 1 kΩ/2 kΩ divider only on the ESP; fallback sensor: VL53L0X); build per the build spec §3–§6, horn set with `C` before fitting; mechanical checks of build spec §6 before any closed loop. Wiring (**Uno, first choice, D7**): servo D9, TRIG D4, ECHO D2, HC-SR04 direct (no divider); ESP fallback: servo D1, TRIG D5, ECHO D6 with the divider. Servo on a separate 5 V ≥ 2 A, common GND, 470–1000 µF near the servo. Sensor-only test (step 1): HC-SR04 on the Uno's own 5V, nothing else (`docs/sensor-test.md`).
 
 1. **Firmware step 1 — sensor only** (servo stopped): non-blocking read, median, outlier/range gate, `D` telemetry. `bb-beam` logs to a run folder.
    - **Sensor characterisation:** ball still at 3–5 positions → noise σ, outlier rate, usable range, real update rate. Ball choice (40 mm vs 50–60 mm) is decided here. Numbers go into config and the Phase 3 sim.
@@ -296,7 +304,9 @@ All thresholds live in config. The defaults are:
 | Mechanical play | dead zone in the step test | Tight rod loops, plastic tab, firm servo mount |
 | Servo quantisation limit cycle | small steady oscillation | `writeMicroseconds`, model quantisation in the sim |
 | Sign error | ball runs away immediately | Mandatory open-loop sign check |
-| 5 V HC-SR04 ECHO into an ESP pin | — (damage) | HC-SR04P, or 1 kΩ/2 kΩ divider on ECHO |
+| 5 V HC-SR04 ECHO into an ESP pin | — (damage) | Uno first (D7, 5 V native); on the ESP: HC-SR04P, or 1 kΩ/2 kΩ divider on ECHO |
+| Uno and ESP sketches drift apart | replay parity or bench test fails on one board | D7 sync rule; run `tests/hw` on the board in use after each firmware change |
+| Uno too tight (2 KB RAM) or ISR jitter | compile RAM warning; extra mm noise vs the ESP | `F()` strings, fixed buffers; fall back to the ESP (D7) |
 | ESP resets under servo load | `READY` mid-run | Separate 5 V, cap, common GND, avoid GPIO0/2/15 |
 | Sensor delivery over the holidays | not arrived by ~Dec 18 | Order now; firmware vs `FakeESP` + sim first; VL53L0X / HC-SR04 as alternatives |
 | Twin false alarms | warnings on healthy runs | Threshold from healthy-run statistics; re-calibrate the twin after hardware changes; residual is advisory only |
@@ -314,8 +324,8 @@ All thresholds live in config. The defaults are:
 ## 11. Open items
 
 - [x] Professor's OK for the **1D-only scope** and the ultrasonic sensor (confirmed 2026-12-19)
-- [x] Board NodeMCU, servo SG90 (pulse range 500–2400 µs, check with `SWEEP`)
-- [x] Sensor: **HC-SR04** (5 V) → ECHO through a 1 kΩ/2 kΩ divider; VCC from the charger 5 V (to buy)
+- [x] Board: **Arduino Uno** first, NodeMCU as fallback (2026-12-20, D7); servo SG90 (pulse range 500–2400 µs, check with `SWEEP`)
+- [x] Sensor: **HC-SR04** (5 V), in hand. Uno: ECHO direct, VCC from the Uno 5V for the sensor-only test, external 5 V once the servo is wired; ESP fallback: ECHO through a 1 kΩ/2 kΩ divider
 - [x] Which beam end carries the sensor vs the servo: sensor at one end, servo tab 8 cm from the pivot on the far side (build spec §5) → servo `sign` still set by the sign check (Phase 4 step 2.3)
 - [ ] Horn radius → linkage ratio (tab hole 8 cm from the pivot; expected 0.13–0.19)
 - [ ] Balance point → pivot position, real travel (expected −70 … +150 mm)
@@ -348,6 +358,7 @@ All thresholds live in config. The defaults are:
 | 2026-12-11 | D6: digital twin (calibrated sim) for gain optimization and live monitoring, fed by the existing serial telemetry; ESP time base; driven by the real `u`; observer-corrected; residual monitor | reuses existing sim + link; no firmware change; adds fault detection to the report |
 | 2026-12-19 | Professor OK'd the 1D-only scope with ultrasonic sensing | open item closed |
 | 2026-12-19 | Beam start values from the 1 cm cardboard build spec: asymmetric travel −70 … +150 mm, range gate 30–300 mm, tilt_max ≤ 8°, d_center ≈ 100–110 mm, lever 8 cm; firmware defaults stay generic fallbacks | ears limit tilt to ±10°; pivot off-centre; rails close to the sensor cone |
+| 2026-12-20 | D7: **Arduino Uno first**, ESP8266 + divider as fallback; Uno port as a second sketch (`firmware/ball_balancing_uno/`) with the same protocol and `FW_VERSION`; ESP sketch kept unchanged; first test = sensor on the beam | 5 V logic, no divider that could fail and damage the ESP; WiFi not needed; laptop side unchanged |
 
 ### Success levels (replaces spec §11.3)
 

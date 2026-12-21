@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-**1D ball-on-beam balancer (the whole project — no 2D plate will be built).** Cardboard beam, one servo, an ultrasonic distance sensor on the beam read directly by an ESP8266; sensing → filtering → PID → servo all run on the ESP. The laptop is optional: logging, setpoint and gains over USB serial. Python 3.13, managed with `uv`. Firmware is an arduino-cli sketch.
+**1D ball-on-beam balancer (the whole project — no 2D plate will be built).** Cardboard beam, one servo, an ultrasonic distance sensor on the beam read directly by the microcontroller; sensing → filtering → PID → servo all run on the board ("the ESP" in code/docs means whichever board runs the firmware). **Board: Arduino Uno first, ESP8266 NodeMCU as fallback** (plan D7, 2026-12-20). The laptop is optional: logging, setpoint and gains over USB serial. Python 3.13, managed with `uv`. Firmware is an arduino-cli sketch.
 
 The repo started as a camera-based ball-on-plate project. The camera code was removed (2026-12-11; it is in git history before that). Its measured results — `latency_ms` (led 81.2, servo 114.5 ms) in `config.json`, `logs/*_latency-*`, `docs/figures/sim_*` — are kept for the report's camera-vs-ultrasonic loop-delay comparison.
 
@@ -29,6 +29,8 @@ uv run bb-beam [--port fake] [--seconds N] [--no-plot] [--note "..."]   # push b
 arduino-cli compile firmware/ball_balancing
 arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing   # FQBN esp8266:esp8266:nodemcuv2 (sketch.yaml)
 ```
+arduino-cli compile firmware/ball_balancing_uno              # Uno port, FQBN arduino:avr:uno (needs core arduino:avr + lib Servo)
+arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing_uno   # the Uno in use is a CH340 clone (genuine Uno: /dev/ttyACM0)
 
 `bb-latency` and `bb-beam` need the ESP (or `--port fake`; for `bb-beam` that is a FakeESP with a demo sensor). `bb-sim` and tests are pure software.
 
@@ -44,7 +46,7 @@ arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing   # FQBN esp8266:esp8
 
 **Digital twin (planned, plan D6/§3.1):** the calibrated sim stepped by the ESP's `D` telemetry (`twin.py`): ESP `t_ms` as time base, driven by the real `u_deg`, observer-corrected; one-step residual `x − x̂` for monitoring. Laptop-side and diagnostic only — the ESP loop never depends on it. Same code runs live and on logged CSVs (replay, fault injection).
 
-**Serial link (`link.py`):** line-based ASCII at 115200. Background reader thread queues `(perf_counter, text)`; `expect(prefix)` waits for a line by first word, stashing others in `.other`. Opening the port resets the ESP, so the handshake waits for `READY <ver>` (falls back to `?`→`PONG`) and warns if version ≠ `FW_VERSION`. `Link("fake")` uses in-process `FakeESP`, which mirrors the firmware's replies — **keep `FakeESP`, `FW_VERSION` and `firmware/ball_balancing/ball_balancing.ino` in sync** when changing the protocol. Firmware v1.0 is the standalone beam controller; its commands are listed in the `.ino` header (protocol: plan §4). `FakeESP` runs the same filter + PID through `filters.BeamFilter` and `controllers.BeamLoop` (Python twins of the firmware's `BeamFilter`/`BeamLoop`, checked by the `R` → `RD` replay parity test) — change both sides together. `FakeESP(sensor=f)` (opt-in, `Link("fake", fake=...)`) also sends `D` telemetry every period, mirroring the firmware's `processSample` (watchdog 200 ms after the last accepted reading, timer restarted by `E`); plain `Link("fake")` sends none, which the reply tests rely on.
+**Serial link (`link.py`):** line-based ASCII at 115200. Background reader thread queues `(perf_counter, text)`; `expect(prefix)` waits for a line by first word, stashing others in `.other`. Opening the port resets the ESP, so the handshake waits for `READY <ver>` (falls back to `?`→`PONG`) and warns if version ≠ `FW_VERSION`. `Link("fake")` uses in-process `FakeESP`, which mirrors the firmware's replies — **keep `FakeESP`, `FW_VERSION`, `firmware/ball_balancing/ball_balancing.ino` and the Uno port `firmware/ball_balancing_uno/ball_balancing_uno.ino` in sync** when changing the protocol, filter or PID (both sketches: same commands, byte-identical replies, same `FW_VERSION`; only board code differs, 1D update §5.1b). Firmware v1.0 is the standalone beam controller; its commands are listed in the `.ino` header (protocol: plan §4). `FakeESP` runs the same filter + PID through `filters.BeamFilter` and `controllers.BeamLoop` (Python twins of the firmware's `BeamFilter`/`BeamLoop`, checked by the `R` → `RD` replay parity test) — change both sides together. `FakeESP(sensor=f)` (opt-in, `Link("fake", fake=...)`) also sends `D` telemetry every period, mirroring the firmware's `processSample` (watchdog 200 ms after the last accepted reading, timer restarted by `E`); plain `Link("fake")` sends none, which the reply tests rely on.
 
 **Run logging (`runlog.py`):** `new_run(tag, cfg)` creates `logs/<YYYYmmdd-HHMMSS>_<tag>/` with a config snapshot and `meta.json` (git commit + dirty flag). Every measurement/sim tool logs this way; `logs/` is gitignored.
 
@@ -55,5 +57,7 @@ arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing   # FQBN esp8266:esp8
 - Positive tilt = +x end down → ball accelerates toward +x.
 - ESP loop: fixed rate at the sensor period (30–40 Hz, `micros()`-scheduled), echo timeout ≈ 25 ms, WiFi off.
 - Firmware safety rules (plan §8): tilt clamp, no valid reading for 200 ms → level, `S` → level, calibration commands only while stopped, no `delay()` in the control path.
-- Hardware: NodeMCU, SG90, HC-SR04 (5 V). Wiring: servo D1 (GPIO5), TRIG D5 (GPIO14), ECHO D6 (GPIO12) **through a 1 kΩ/2 kΩ divider**. Servo and sensor on the external 5 V, common GND. Avoid GPIO0/2/15.
+- Hardware: SG90, HC-SR04 (5 V). Servo and sensor on the external 5 V, common GND; board on laptop USB only (never charger 5 V into the board's 5V/VIN/3V3).
+  - **Uno (first):** servo D9, TRIG D4, ECHO D2 (INT0, direct, no divider). Keep D0/D1 free (USB serial).
+  - **NodeMCU (fallback):** servo D1 (GPIO5), TRIG D5 (GPIO14), ECHO D6 (GPIO12) **through a 1 kΩ/2 kΩ divider**. Avoid GPIO0/2/15.
 - Firmware boots stopped; `E` enables. Calibration commands (`A`, `C`, `SWEEP`, `R`) only while stopped.

@@ -18,6 +18,7 @@
 |---|---|---|
 | Ball position sensing | Laptop webcam + Python/OpenCV → USB serial → ESP | **Ultrasonic distance sensor on the beam, read directly by the ESP8266** |
 | Where control runs | ESP, fed positions by the laptop | **ESP8266 does everything** (sense → filter → PID → servo). Laptop only for logging/tuning over serial (optional) |
+| Board (2026-12-20) | ESP8266 NodeMCU | **Arduino Uno first** (5 V logic, no ECHO divider; §4.2b, §5.1b). The ESP8266 firmware stays as the fallback |
 | Build material | Wood base 35×35 cm, wooden post, cut/drilled parts | **Cardboard prototype** (shoebox base, paper-towel tube post, folded cardboard V-channel) |
 | Size | 44 cm aluminium U-channel, large base | **~30 cm beam**, base the size of a shoebox |
 | Pivot | Fidget-spinner 608 bearing in wooden post, later full gimbal with lock pin | **Bamboo skewer (fixed) + drinking straw (glued to beam), on a cardboard tube** |
@@ -143,11 +144,29 @@ Avoid boot-strapping pins GPIO0 (D3), GPIO2 (D4), GPIO15 (D8).
 > **Note:** with the VL53L0X either move the servo to D5 (as above) or keep it on D1 and remap I2C
 > with `Wire.begin(sda, scl)` (e.g. D6/D7). Decide when the sensor is bought.
 
+### 4.2b Pin map (Arduino Uno) — first choice since 2026-12-20
+The Uno runs at 5 V, so the HC-SR04 connects **directly, no divider**.
+
+| Signal | Uno pin | Why |
+|---|---|---|
+| Servo (beam) signal | D9 | `Servo` library uses Timer1 (D9/D10 lose `analogWrite`, not needed) |
+| Ultrasonic TRIG | D4 | any free digital pin |
+| Ultrasonic ECHO | **D2** (INT0) | the echo is timed by an interrupt; on the Uno `attachInterrupt` works only on D2/D3 |
+| Serial to laptop | USB | UART on D0/D1 → **keep D0/D1 free** |
+
+Serial device: `/dev/ttyACM0` on a genuine Uno (ATmega16U2), `/dev/ttyUSB0` on CH340 clones — **the
+Uno in use is a CH340 clone on `/dev/ttyUSB0`** (smoke test 2026-12-20: 33.3 Hz) →
+set `serial_port` in `config.json`. Opening the port resets the Uno as on the ESP (the `READY`
+handshake covers it; the bootloader adds ~0.5–1.5 s, within the 4 s `ready_timeout`).
+
 ### 4.3 Power and wiring rules (unchanged from the spec)
 - Servo (and 5 V HC-SR04 if used) powered from a **separate 5 V ≥2 A phone charger**.
 - **Common ground:** charger GND ↔ servo GND ↔ sensor GND ↔ ESP GND.
 - **470–1000 µF capacitor** across the 5 V rail near the servo.
 - ESP powered from laptop USB only; **never** connect charger 5 V to ESP VIN/3V3.
+- **Uno:** same rules. Board powered from laptop USB; servo and HC-SR04 on the charger 5 V;
+  charger GND ↔ Uno GND. **Never** connect the charger 5 V to the Uno's 5V/VIN pin (it would
+  back-feed the laptop USB).
 
 ---
 
@@ -171,6 +190,27 @@ Avoid boot-strapping pins GPIO0 (D3), GPIO2 (D4), GPIO15 (D8).
   - Full command list as planned: implementation plan §4.
 - Python side for 1D: a small logger/plotter that reads telemetry to CSV and can send gains/setpoint.
 
+### 5.1b Arduino Uno port (written 2026-12-20)
+A **separate sketch** `firmware/ball_balancing_uno/` (FQBN `arduino:avr:uno`); the ESP8266 sketch
+stays untouched as the fallback. **Same protocol, same commands, same replies, same
+`FW_VERSION`**, so `link.py`, `bb-beam`, `FakeESP` and the bench test `tests/hw` work on both
+boards. The filter + PID logic is copied unchanged; only board code differs:
+- Pins per §4.2b (numeric pins, not `D1`/`D5`/`D6`); echo ISR on D2 with `attachInterrupt`.
+- Remove `ESP8266WiFi.h`, `WiFi.*`, `IRAM_ATTR`, `yield()` (no WiFi, no watchdog to feed).
+- AVR has no `Serial.printf` and its `printf` has no `%f` → format with `dtostrf` + `Serial.print`.
+  Reply text must stay **byte-identical** to the ESP firmware (same decimals).
+- RAM is 2 KB: string literals via `F()`, keep `lineBuf`/`out` sizes, check the compile report.
+- AVR `float` = `double` = 32 bit, as in the ESP firmware → parity with `BeamLoop` unchanged.
+- `micros()` resolution 4 µs (16 MHz) → 0.7 mm, fine.
+- The AVR `Servo` library is interrupt-driven, so `write` does not block (the ESP's 20 ms
+  frame block is gone). Its Timer1 ISR can delay the echo ISR by a few µs (~1 mm) → visible in
+  the noise test; acceptable.
+- 16 MHz without FPU: a loop step (median + PID) is well under 1 ms at 30–40 Hz.
+
+**Fallback rule:** if the Uno sensor test is bad for board reasons (loop rate, noise from ISR
+jitter, resets), go back to the ESP8266 + 1 kΩ/2 kΩ divider (§4.2). Bad readings caused by the
+sensor/mechanics (rail echoes, round ball) are not fixed by changing boards.
+
 ### 5.2 Existing files — status
 (The original report used pre-repo file names; mapped to the actual repo here.)
 
@@ -180,7 +220,8 @@ Avoid boot-strapping pins GPIO0 (D3), GPIO2 (D4), GPIO15 (D8).
 | `src/ball_balancing/latency.py` | Reduced to serial RTT; camera loop numbers kept in config for the report comparison; the beam loop delay is measured anew (sensor period + servo) |
 | `src/ball_balancing/sim/model.py`, `sim/study.py` | **Update parameters**: sensor rate 30–40 Hz (was 30 fps camera), **smaller loop delay** (no camera/USB chain; mostly sensor timing + servo lag), **larger measurement noise** (ultrasonic on a round ball: a few mm plus occasional cm outliers — model outliers + median filter), beam travel ≈ −70 … +150 mm (asymmetric), linkage ratio 0.13–0.19, ping-pong or larger ball |
 | `src/ball_balancing/controllers.py` | Unchanged; the reference for the C++ PID port (parity test) |
-| `firmware/ball_balancing/ball_balancing.ino` | **v1.0** standalone beam controller (2026-12-11), bench-tested on the NodeMCU 2026-12-19; keeps the servo/mechanics commands `C`, `A`, `SWEEP` (`S1` from the old test sketch is now `A`) |
+| `firmware/ball_balancing/ball_balancing.ino` | **v1.0** standalone beam controller (2026-12-11), bench-tested on the NodeMCU 2026-12-19; keeps the servo/mechanics commands `C`, `A`, `SWEEP` (`S1` from the old test sketch is now `A`). ESP fallback since 2026-12-20 |
+| `firmware/ball_balancing_uno/ball_balancing_uno.ino` | **Written and compiled** (2026-12-20), not yet on hardware: Uno port of v1.0, same protocol (§5.1b) |
 | `docs/ball-balancing-project.md` | Still valid for modeling, PID, metrics, risk plan; plate/camera/2D parts are history |
 
 ### 5.3 Simulation tools (researched)
@@ -215,6 +256,8 @@ plate, SG90 pan-tilt bracket, 3D-printed design) are not pursued.
 
 ## 9. Open questions / TBD
 - ~~Which ultrasonic variant~~ → **HC-SR04** with the 1 kΩ/2 kΩ divider (decided 2026-12-11; VL53L0X fallback).
+- ~~Which board~~ → **Arduino Uno first** (2026-12-20): 5 V logic, so no divider that could fail
+  and put 5 V on an ESP pin; WiFi not needed. ESP8266 + divider is the fallback (§5.1b).
 - Horn radius → linkage ratio (servo SG90, tab 8 cm from the pivot).
 - d_center calibration (expected ≈ 100–110 mm), usable range, real noise level, rail echoes and
   achievable update rate.

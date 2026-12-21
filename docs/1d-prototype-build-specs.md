@@ -24,7 +24,7 @@
 - **Pivot:** bamboo skewer resting in notches in the ears (fixed) + drinking straw glued under the
   beam (turns on the skewer). The servo only **pushes** the beam via a paperclip rod; it never
   carries the beam.
-- **Sensor (1D):** ultrasonic distance sensor at one end of the beam, read by the ESP8266.
+- **Sensor (1D):** ultrasonic distance sensor at one end of the beam, read by the Arduino Uno (ESP8266 as fallback, 2026-12-20).
 
 ## 2. Cutting list (all 1 cm thick)
 
@@ -157,5 +157,5 @@ Coordinate words: the **sensor end** ("S") and the **far end**.
 - Measured pivot position (balance point) and resulting x_pivot.
 - Horn radius used, tab-hole height, rod length → linkage ratio.
 - Real ear gap (should be 2 cm) vs saddle width 1.8 cm.
-- Sensor model actually bought (HC-SR04 needs a 1 kΩ/2 kΩ divider on ECHO; HC-SR04P / VL53L0X do not).
+- ~~Sensor model actually bought~~ HC-SR04 in hand; on the Uno (first choice) it is wired direct, the 1 kΩ/2 kΩ ECHO divider is only for the ESP fallback.
 - Ball choice (40 mm ping-pong vs 50–60 mm light plastic ball).
