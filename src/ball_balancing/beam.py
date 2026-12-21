@@ -17,6 +17,7 @@ Usage (from the repo root):
   uv run bb-beam                       # port from config, live plot until closed
   uv run bb-beam --seconds 30 --note "ball still at 100 mm"
   uv run bb-beam --port fake           # no hardware: FakeESP with a demo sensor
+  uv run bb-beam --port fake --plant   # simulated ball that rolls with the servo (practise :step)
 """
 
 import argparse
@@ -155,6 +156,72 @@ class Recorder:
         self._ev_f.close()
 
 
+def ball_plant(fake, beam, neutral=93.0, ratio=0.17, sign=-1, ball=None, x0=0.0, seed=0,
+               offset_deg=0.0, **sim):
+    """Fake beam for --port fake --plant: a ball that rolls when the FakeESP servo moves.
+
+    The TRUE neutral / ratio / sign differ from the config defaults on purpose, so the
+    calibration commands have something to find. Same physics as the sim (digital twin plan
+    TW-D7): every servo write of the FakeESP goes into a DelayLine (beam.sim delay_ms), then
+    ServoChain in absolute servo degrees (PWM frame, dead band, resolution, lag, rate,
+    tilt = sign * ratio * (servo - neutral) + offset_deg, ear limit) and ball_accel, in 2 ms
+    steps. The ball stops at the travel ends (v = 0) and can roll back; place(x) puts it back
+    at rest (the `:place` command). Sensor = x + d_center + beam.sim noise, outliers
+    (uniform 0..400 mm) and dropouts (-1). Keyword overrides of beam.sim (e.g. noise_mm=0)
+    go in **sim; a different truth (ratio, offset_deg, delay_ms, ...) = a fault.
+    """
+    from .sim.model import BALL_FACTOR, DT_PLANT, G_MM, OUTLIER_MAX_MM, DelayLine, ServoChain, ball_accel
+
+    s = {**beam["sim"], **sim}
+    ball = ball or s["ball"]
+    rng = np.random.default_rng(seed)
+    k = BALL_FACTOR[ball] * G_MM
+    lo, hi = beam["travel_mm"]
+    delay = DelayLine(1, s["delay_ms"] / 1000.0, fake.servo_deg)
+    chain = ServoChain(1, ratio=sign * ratio, ref=neutral, offset=offset_deg, tau_s=s["servo_tau_s"],
+                       rate_dps=s["servo_rate_dps"], deadband_deg=s["servo_deadband_deg"],
+                       res_deg=s["servo_res_deg"], frame_s=s["servo_frame_ms"] / 1000.0,
+                       tilt_limit_deg=s["tilt_limit_deg"], servo0=fake.servo_deg)
+    st = {"x": float(x0), "v": 0.0, "t": None, "tilt": float(chain.tilt()[0])}
+    log = []  # (t_s, true x, "ok" | "outlier" | "dropout") per reading: truth for twin tests
+    fake.servo_listener = delay.push
+
+    def advance(t_s):
+        """Integrate the plant up to t_s (2 ms steps; the remainder waits for the next call)."""
+        if st["t"] is None:
+            st["t"] = t_s
+            return
+        for _ in range(int((t_s - st["t"]) / DT_PLANT + 1e-9)):
+            t = st["t"]
+            st["tilt"] = float(chain.step(delay.at(t), t, DT_PLANT)[0])
+            st["v"] += float(ball_accel(st["tilt"], st["v"], k, s["friction_per_s"])) * DT_PLANT
+            st["x"] += st["v"] * DT_PLANT
+            if not lo <= st["x"] <= hi:
+                st["x"], st["v"] = min(max(st["x"], lo), hi), 0.0
+            st["t"] = t + DT_PLANT
+
+    def read(t_s):
+        advance(t_s)
+        r = rng.random(2)
+        if r[0] < s["dropout_rate"]:
+            log.append((t_s, st["x"], "dropout"))
+            return -1.0
+        if r[1] < s["outlier_rate"]:
+            log.append((t_s, st["x"], "outlier"))
+            return float(rng.uniform(0.0, OUTLIER_MAX_MM))
+        log.append((t_s, st["x"], "ok"))
+        return st["x"] + beam["d_center_mm"] + float(rng.normal(0.0, s["noise_mm"]))
+
+    def place(x):
+        st["x"], st["v"] = float(x), 0.0
+
+    read.advance, read.place, read.state, read.log = advance, place, st, log
+    read.truth = {"neutral_deg": neutral, "linkage_ratio": ratio, "sign": sign, "ball": ball,
+                  "offset_deg": offset_deg, **{k: s[k] for k in ("delay_ms", "servo_tau_s",
+                  "noise_mm", "outlier_rate", "dropout_rate", "friction_per_s")}}
+    return read
+
+
 def _arrays(rows):
     a = {k: np.array([r[k] for r in rows], float) for k in ("t_s", "dist_mm", "x_mm", "v_mm_s", "u_deg")}
     a["flags"] = np.array([r["flags"] for r in rows], int)
@@ -271,13 +338,22 @@ def main():
     ap.add_argument("--no-push", action="store_true", help="don't send the beam config on connect")
     ap.add_argument("--note", default="", help="free text saved in meta.json")
     ap.add_argument("--config", default=CONFIG_PATH, help="path to config.json")
+    ap.add_argument("--plant", action="store_true",
+                    help="with --port fake: simulated ball that rolls with the servo (practice :step etc.)")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
     beam = cfg["beam"]
     port = args.port or cfg["serial_port"]
     try:
-        fake = FakeESP(sensor=demo_sensor(beam["d_center_mm"])) if port == "fake" else None
+        plant = None
+        if port == "fake":
+            fake = FakeESP()
+            if args.plant:
+                plant = ball_plant(fake, beam)
+            fake.sensor = plant or demo_sensor(beam["d_center_mm"])
+        else:
+            fake = None
         link = Link(port, cfg["baud"], fake=fake)
     except (OSError, ConnectionError) as e:  # serial.SerialException is an OSError
         raise SystemExit(f"Setup failed: {e}")

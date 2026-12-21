@@ -132,15 +132,23 @@ class FakeESP:
 
     Telemetry is opt-in: with `sensor(t_s) -> dist_mm` (-1 = no echo) it sends a `D` line
     every loop period like the firmware's processSample (live filter + PID, 200 ms watchdog
-    on accepted readings, enabled bit). Without a sensor it sends no `D` lines. There is no
-    plant: the servo command goes nowhere.
+    on accepted readings, enabled bit). Without a sensor it sends no `D` lines.
+
+    clock() -> seconds (default time.monotonic) can be a simulated clock (digital twin plan
+    TW-D7): nothing else reads real time. Every servo change calls servo_listener(t_s, deg),
+    t_s on the board's time base (tick time for loop writes), so a plant (beam.ball_plant) can
+    feed the servo into its delay line. Before a command is handled, the ticks that are due
+    run first, as in the firmware loop.
     """
 
     WATCHDOG_MS = 200
 
-    def __init__(self, sensor=None):
+    def __init__(self, sensor=None, clock=time.monotonic):
+        self.servo_listener = None
+        self._tick_s = None  # board time of the sample being processed
         self._out = queue.Queue()
-        self._t0 = time.monotonic()
+        self.clock = clock
+        self._t0 = clock()
         self._lock = threading.Lock()  # reader thread (ticks) vs writer (commands)
         self.sensor = sensor
         self._next_tick_ms = 0.0
@@ -154,8 +162,21 @@ class FakeESP:
         )
         self._out.put(f"READY {FW_VERSION}\n".encode())
 
+    @property
+    def servo_deg(self):
+        return self._servo_deg
+
+    @servo_deg.setter
+    def servo_deg(self, deg):
+        self._servo_deg = deg
+        if self.servo_listener is not None:
+            self.servo_listener(self._tick_s if self._tick_s is not None else self.now_s(), deg)
+
+    def now_s(self):
+        return self.clock() - self._t0
+
     def _ms(self):
-        return int((time.monotonic() - self._t0) * 1000)
+        return int(self.now_s() * 1000)
 
     def _reply(self, line):
         if not line:
@@ -238,6 +259,13 @@ class FakeESP:
 
     def _tick(self, t_ms):
         """One sample, as processSample in the firmware."""
+        self._tick_s = t_ms / 1000.0
+        try:
+            return self._sample(t_ms)
+        finally:
+            self._tick_s = None
+
+    def _sample(self, t_ms):
         dist = float(self.sensor(t_ms / 1000.0))
         flags = self.live.step(dist, self.period_ms / 1000.0)
         if not flags & (F_INVALID | F_OUTLIER):
@@ -256,7 +284,8 @@ class FakeESP:
         b = self.live
         return f"D {t_ms} {dist:.1f} {b.x:.2f} {b.v:.2f} {b.u:.3f} {flags}"
 
-    def _due_telemetry(self):
+    def tick_due(self):
+        """Run every loop tick that is due by clock(); their D lines go to the output queue."""
         now = self._ms()
         while self._next_tick_ms <= now:
             t = int(self._next_tick_ms)
@@ -265,6 +294,8 @@ class FakeESP:
 
     def write(self, data):
         with self._lock:
+            if self.sensor is not None:
+                self.tick_due()
             for line in data.decode().splitlines():
                 reply = self._reply(line.strip("\r"))
                 if reply:
@@ -273,7 +304,7 @@ class FakeESP:
     def readline(self):
         if self.sensor is not None:
             with self._lock:
-                self._due_telemetry()
+                self.tick_due()
         try:
             return self._out.get(timeout=0.01 if self.sensor is not None else 0.05)
         except queue.Empty:
