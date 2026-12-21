@@ -30,6 +30,7 @@ Sources:
 | Phase 3 (beam sim, `beam` config section) | **done with estimated parameters (2026-12-19); gate PASS** — re-run after Phase 4 measurements | `bb-sim --beam`: Kp 0.0742, Ki 0.01, Kd 0.0413 (in local `config.json` `beam.pid`), settles 0.81 s from +80 mm, delay margin 115 ms, push 200 mm/s → 47 mm / 0.92 s; figures `docs/figures/beam_*`. Config: `beam` section + `beam.sim` estimates |
 | Firmware v1.0 | **flashed and bench-tested on the NodeMCU (2026-12-19), no sensor/servo wired**: `tests/hw/test_firmware.py` 23 passed, 1 skipped (enabled loop rate needs the sensor). Loop 30.0 ms, 0 % late; parity `R` vs `BeamLoop` worst 0.00004°; watchdog OK. Finding: a servo write blocks up to one 20 ms PWM frame (ESP8266 core), so SWEEP skips every other sample (stopped only; the control loop should fit — confirm with the sensor) | `firmware/ball_balancing/`: HC-SR04 (interrupt echo timing), range + median + jump gate, PID port, watchdog, all §4 commands. Python twins: `filters.BeamFilter`, `controllers.BeamLoop`, `FakeESP`; replay parity checked against `FakeESP` in tests |
 | `bb-beam` logger | **done (2026-12-19)**, tested against FakeESP only | `beam.py`: config push with `OK` check, `telemetry.csv` / `events.csv` / `summary.json` (loop rate, sensor quality) / `plot.png`, live plot, terminal commands; `FakeESP(sensor=...)` sends telemetry. **Calibration helpers done (2026-12-20)**, tested on a simulated ball (`--port fake --plant`) only: `:center`, `:neutral`, `:drift`, `:step`, `:ratio`, `:show`, `:save` (step 2 below) |
+| Digital twin | **in progress** (`docs/digital-twin-plan.md`, T1–T16); M1 + M2 (T1–T8) and T9 done 2026-12-20 | M1: golden test; plant split (`ServoChain`, `ball_accel`); `DelayLine` + `FakeESP(clock=...)` + fake ball on the sim physics; `twin.synth_session` (bb-beam-format runs with a known truth). M2 so far: `twin.servo_commands` rebuilds the servo command from flags + events (exact up to `u_deg` rounding); `twin.Twin` / `run_twin` KF on [x, v, b] — on synthetic runs NIS 0.92–0.95, open-loop error `e_H` 2.5–2.8 mm at 0.5 s, ratio +20 % → 2.4–2.9×, 94–96 % of outliers gated; Q tuned by `twin.tune_q` (q_v 0.5, q_b 10). `bb-twin replay <run>` / `bb-twin synth` (twin.csv, twin_summary.json, twin.png). `bb-twin identify <runs> [--save]` fits ratio, neutral, total servo lag, friction (synthetic: ratio ≤ 1.7 %, neutral ≤ 0.22°, lag ≤ 9 ms). Next: T10/T11 on the real beam (needs hardware) |
 | Calendar | re-baselined | §5, proposed 2026-12-11. Software for the Dec 20 gate is ready (`bb-beam`); the gate now waits on the build + sensor wiring |
 
 ---
@@ -56,7 +57,7 @@ ball-balancing/
 │   ├── beam.py                 # bb-beam: telemetry → CSV, send T/G/N/K/E/S, `:` calibration commands, live plot
 │   ├── calib.py                # calibration math (d_center, neutral, sign, linkage ratio) — pure
 │   ├── sensor_report.py        # bb-sensor-report: grades the sensor-only test, suggests config
-│   ├── twin.py                 # digital twin: live/replay stepping of the calibrated model, residual monitor (§3.1)
+│   ├── twin.py                 # digital twin: synthetic sessions, replay observer, identification (done); thresholds, live monitor (§3.1, planned)
 │   ├── latency.py              # serial RTT to the ESP
 │   ├── sim/                    # beam model + gain study
 │   └── analysis/               # metrics.py, plotting, comparison tables
@@ -99,6 +100,8 @@ Uno (2026-12-20): FQBN `arduino:avr:uno` (`arduino-cli core install arduino:avr`
 **D6 — Digital twin for optimization and monitoring.** The beam model (`sim/model.py`: ball, servo lag/rate/deadband, delay, sensor noise), once calibrated with measured data (Phase 4), is the system's digital twin. Used **offline** to optimise gains and compare controllers (Phase 6), and **online** to monitor the real beam: the laptop steps the twin with the ESP's telemetry and compares prediction with measurement (Phase 6b). It runs on the laptop only; the ESP control loop does not depend on it.
 
 ### 3.1 Digital twin — data path and design
+
+Implementation plan, design decisions and task tracker: **`docs/digital-twin-plan.md`**.
 
 ```
 ESP loop (30–40 Hz)                      Laptop (Python)

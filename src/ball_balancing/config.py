@@ -77,6 +77,18 @@ DEFAULT_CONFIG = {
             "servo_frame_ms": 20.0,  # 50 Hz PWM: new width latched once per frame (measured)
             "tilt_limit_deg": 10.0,  # beam hits the ear tops
         },
+        # Digital twin (twin.py, docs/digital-twin-plan.md TW-D4/D5/D8). R = sim.noise_mm^2.
+        "twin": {
+            # q_v, q_b chosen by twin.tune_q (T7, 2026-12-20): the most robust pair that keeps a
+            # +20 % ratio fault 2x visible in e_H (table: docs/digital-twin-plan.md T7)
+            "q_v": 0.5,  # velocity process noise, (mm/s)^2 per s
+            "q_b": 10.0,  # bias random walk, (mm/s^2)^2 per s
+            "gate": 4.0,  # innovation gate in sigma
+            "horizon_s": 0.5,  # open-loop horizon of e_H
+            "window_s": 5.0,  # sliding window of the monitor
+            "thresholds": {},  # learned from healthy runs (T12)
+            "live": False,  # run the twin inside bb-beam (T14)
+        },
     },
 }
 

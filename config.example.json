@@ -61,6 +61,15 @@
       "servo_res_deg": 0.1,
       "servo_frame_ms": 20.0,
       "tilt_limit_deg": 10.0
+    },
+    "twin": {
+      "q_v": 0.5,
+      "q_b": 10.0,
+      "gate": 4.0,
+      "horizon_s": 0.5,
+      "window_s": 5.0,
+      "thresholds": {},
+      "live": false
     }
   }
 }
