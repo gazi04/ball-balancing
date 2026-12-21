@@ -28,7 +28,7 @@ Sources:
 | Uno firmware port | **written and compiled (2026-12-20), not yet on hardware** — flash 44 %, RAM 746 B (36 %) | `firmware/ball_balancing_uno/`, same protocol as v1.0 (1D update §5.1b); replies via `dtostrf` (byte-identity checked by `tests/hw` `test_replies` on the board). First use: sensor test on the beam |
 | Phase 3 (beam sim, `beam` config section) | **done with estimated parameters (2026-12-19); gate PASS** — re-run after Phase 4 measurements | `bb-sim --beam`: Kp 0.0742, Ki 0.01, Kd 0.0413 (in local `config.json` `beam.pid`), settles 0.81 s from +80 mm, delay margin 115 ms, push 200 mm/s → 47 mm / 0.92 s; figures `docs/figures/beam_*`. Config: `beam` section + `beam.sim` estimates |
 | Firmware v1.0 | **flashed and bench-tested on the NodeMCU (2026-12-19), no sensor/servo wired**: `tests/hw/test_firmware.py` 23 passed, 1 skipped (enabled loop rate needs the sensor). Loop 30.0 ms, 0 % late; parity `R` vs `BeamLoop` worst 0.00004°; watchdog OK. Finding: a servo write blocks up to one 20 ms PWM frame (ESP8266 core), so SWEEP skips every other sample (stopped only; the control loop should fit — confirm with the sensor) | `firmware/ball_balancing/`: HC-SR04 (interrupt echo timing), range + median + jump gate, PID port, watchdog, all §4 commands. Python twins: `filters.BeamFilter`, `controllers.BeamLoop`, `FakeESP`; replay parity checked against `FakeESP` in tests |
-| `bb-beam` logger | **done (2026-12-19)**, tested against FakeESP only | `beam.py`: config push with `OK` check, `telemetry.csv` / `events.csv` / `summary.json` (loop rate, sensor quality) / `plot.png`, live plot, terminal commands; `FakeESP(sensor=...)` sends telemetry. Calibration helpers not yet |
+| `bb-beam` logger | **done (2026-12-19)**, tested against FakeESP only | `beam.py`: config push with `OK` check, `telemetry.csv` / `events.csv` / `summary.json` (loop rate, sensor quality) / `plot.png`, live plot, terminal commands; `FakeESP(sensor=...)` sends telemetry. **Calibration helpers done (2026-12-20)**, tested on a simulated ball (`--port fake --plant`) only: `:center`, `:neutral`, `:drift`, `:step`, `:ratio`, `:show`, `:save` (step 2 below) |
 | Calendar | re-baselined | §5, proposed 2026-12-11. Software for the Dec 20 gate is ready (`bb-beam`); the gate now waits on the build + sensor wiring |
 
 ---
@@ -52,7 +52,8 @@ ball-balancing/
 │   ├── filters.py              # Python twin of the firmware filters: median-of-N, outlier gate, LPF; later Kalman
 │   ├── controllers.py          # PID, LQR — pure, no I/O; reference for the firmware port
 │   ├── runlog.py               # run folder: CSV + config snapshot + meta
-│   ├── beam.py                 # bb-beam: telemetry → CSV, send T/G/N/K/E/S, calibration helpers, live plot
+│   ├── beam.py                 # bb-beam: telemetry → CSV, send T/G/N/K/E/S, `:` calibration commands, live plot
+│   ├── calib.py                # calibration math (d_center, neutral, sign, linkage ratio) — pure
 │   ├── twin.py                 # digital twin: live/replay stepping of the calibrated model, residual monitor (§3.1)
 │   ├── latency.py              # serial RTT to the ESP
 │   ├── sim/                    # beam model + gain study
@@ -206,7 +207,7 @@ Plant `ẍ = k_b·g·sin θ`, servo lag/rate/deadband/resolution, pure delay, no
 1. **Firmware step 1 — sensor only** (servo stopped): non-blocking read, median, outlier/range gate, `D` telemetry. `bb-beam` logs to a run folder.
    - **Sensor characterisation:** ball still at 3–5 positions → noise σ, outlier rate, usable range, real update rate. Ball choice (40 mm vs 50–60 mm) is decided here. Numbers go into config and the Phase 3 sim.
    - **Rail-echo check:** the sensor sits only ~1.6 cm above the rail tops, and the HC-SR04 cone (≈ ±15°) reaches the rails at long range. Log with **no ball** (must read the far end cap or no echo, never a short rail distance) and with the ball at the far end (~260 mm). If the rails echo: tilt the sensor up slightly, raise it, narrow the gate, or switch to the VL53L0X.
-2. **Calibration sequence**, always in this order (saved to config, pushed with `N`/`K`):
+2. **Calibration sequence**, always in this order (saved to config, pushed with `N`/`K`). In `bb-beam`, firmware stopped: `:center` (1) → `:step 5` + `:step -5` (3 + 4: sign and ratio from the ball's acceleration; the pair also gives a neutral estimate) → `:neutral <deg>` / `:drift` until the drift is tiny (2) → `:center` again if neutral moved a lot → `:save`. `:ratio <servo> <beam>` takes an inclinometer reading instead. Practise with `uv run bb-beam --port fake --plant` (`:place 0` resets the fake ball):
    1. `d_center_mm` (ball resting at the pivot, beam held level)
    2. neutral angle (`A` while stopped; the ball at the centre doesn't roll)
    3. sign check (open loop: tilt +2°, `x` must increase). Geometry check: the tab is 8 cm on the far (+x) side, so +tilt (far end down) must **pull the tab down**; if the servo raises the tab for +tilt, set `sign = −1`

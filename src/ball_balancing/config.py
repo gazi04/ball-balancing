@@ -104,3 +104,18 @@ def save_config(cfg, path=CONFIG_PATH):
     path = Path(path)
     path.write_text(json.dumps(cfg, indent=2))
     print(f"Saved settings to {path.resolve()}")
+
+
+def update_config_keys(values, path=CONFIG_PATH):
+    """Write only these keys into config.json, e.g. {"beam.d_center_mm": 97.0}; everything
+    else in the file stays as it is (unlike save_config, defaults are not copied in)."""
+    path = Path(path)
+    raw = json.loads(path.read_text()) if path.exists() else {}
+    for dotted, v in values.items():
+        node = raw
+        *parents, leaf = dotted.split(".")
+        for k in parents:
+            node = node.setdefault(k, {})
+        node[leaf] = v
+    path.write_text(json.dumps(raw, indent=2))
+    print(f"Saved {len(values)} values to {path.resolve()}")

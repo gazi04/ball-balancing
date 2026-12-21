@@ -6,10 +6,12 @@ On connect it sends S, then N K F G T from config (link.beam_commands) and check
 OK. It never enables the controller by itself: type E in the terminal to start
 balancing, S to stop. Any line typed in the terminal is sent to the ESP as is (T 20,
 G ..., A 95, ...); q quits. On exit it always sends S (servo to neutral).
+Lines starting with ':' are calibration helpers (Calibrator, plan Phase 4 step 2):
+:center, :neutral, :drift, :step, :ratio, :show, :save -- :help lists them.
 
 Results go to logs/<timestamp>_beam/:
   telemetry.csv  one row per D line: t_s (laptop arrival, s since start) + ESP fields
-  events.csv     every command sent (tx) and every non-D line received (rx)
+  events.csv     every command sent (tx), every non-D line received (rx), calibration results (cal)
   summary.json   loop rate + sensor quality (analysis.metrics)
   plot.png       the whole run
 
@@ -32,9 +34,9 @@ import time
 
 import numpy as np
 
-from . import runlog
+from . import calib, runlog
 from .analysis.metrics import loop_stats, sensor_stats
-from .config import CONFIG_PATH, load_config
+from .config import CONFIG_PATH, load_config, update_config_keys
 from .controllers import F_ENABLED, F_INVALID
 from .link import D_FIELDS, FakeESP, Link, beam_commands, parse_d
 
@@ -101,6 +103,7 @@ class Recorder:
         self._ev = csv.writer(self._ev_f)
         self._ev.writerow(["t_s", "dir", "text"])
         self.bad_lines = 0
+        self.rx_seq = 0  # count of non-D lines received (Calibrator waits on it)
 
     def _t(self, t_perf):
         return round(t_perf - self.t0, 4)
@@ -135,6 +138,7 @@ class Recorder:
                 added += 1
             else:
                 self.last_rx = text
+                self.rx_seq += 1
                 self.event(t, "rx", text)
         if added:
             self._tel_f.flush()
@@ -220,6 +224,214 @@ def ball_plant(fake, beam, neutral=93.0, ratio=0.17, sign=-1, ball=None, x0=0.0,
                   "offset_deg": offset_deg, **{k: s[k] for k in ("delay_ms", "servo_tau_s",
                   "noise_mm", "outlier_rate", "dropout_rate", "friction_per_s")}}
     return read
+
+
+CAL_HELP = """Calibration commands (plan Phase 4 step 2; firmware must be stopped; do them in order):
+  :center [s]        ball held still AT THE PIVOT, beam level -> d_center (default 3 s)
+  :neutral <deg>     move the servo to <deg> and use it as neutral (adjust until the ball rests)
+  :drift [s]         release the ball at rest near the pivot -> suggested neutral (default 2 s)
+  :step <deg> [s]    open loop: servo neutral+<deg> for s (default 1.5 s), ball released at
+                     rest near the pivot -> sign + linkage ratio. Do one + and one - step.
+  :ratio <servo_deg> <beam_deg>   by inclinometer instead (+beam_deg = far end down)
+  :show              current vs calibrated values      :save   write calibrated values to config.json
+  :steps-clear       forget the :step results          :help   this text"""
+
+
+class Calibrator:
+    """The `:` commands typed in bb-beam. Runs in the terminal thread: sends commands
+    through the Recorder and reads the D rows the main thread collects (rec.rows).
+    New values are pushed to the ESP at once (N / K) and written to config.json only on :save."""
+
+    def __init__(self, rec, beam, config_path=CONFIG_PATH, out=print, plant=None):
+        self.rec, self.beam, self.config_path, self.out, self.plant = rec, beam, config_path, out, plant
+        self.ball = beam.get("sim", {}).get("ball", "pingpong")
+        self.cal = {}    # calibrated values, config keys without "beam."
+        self.steps = []  # dict(delta, a) per :step
+
+    # -- helpers
+    def value(self, key):
+        return self.cal.get(key, self.beam[key])
+
+    def _cmd(self, line, timeout=1.0):
+        """Send and wait for the reply (next non-D line). Returns the reply text or None."""
+        seq = self.rec.rx_seq
+        self.rec.send(line)
+        end = time.perf_counter() + timeout
+        while time.perf_counter() < end:
+            if self.rec.rx_seq != seq:
+                return self.rec.last_rx
+            time.sleep(0.01)
+        return None
+
+    def _stopped(self):
+        rows = self.rec.rows
+        if rows and rows[-1]["flags"] & F_ENABLED:
+            self.out("  refused: controller is enabled; type S first")
+            return False
+        return True
+
+    def _record(self, seconds):
+        """Rows received during the next `seconds` (ESP time base)."""
+        start = len(self.rec.rows)
+        time.sleep(seconds)
+        time.sleep(0.15)  # let the main thread poll the tail
+        return list(self.rec.rows[start:])
+
+    def _push_k(self):
+        p = self.beam["pid"]
+        return self._cmd(f"K {self.value('linkage_ratio')} {int(self.value('sign'))} "
+                         f"{p['tilt_max_deg']} {self.value('d_center_mm')}")
+
+    def _log(self, text):
+        self.rec.event(time.perf_counter(), "cal", text)
+        self.out("  " + text)
+
+    def _gate(self):
+        f = self.beam["filter"]
+        return (f["min_mm"], f["max_mm"])
+
+    # -- commands
+    def handle(self, line):
+        parts = line[1:].split()
+        if not parts:
+            return self.out(CAL_HELP)
+        cmd, args = parts[0].lower(), parts[1:]
+        try:
+            nums = [float(a) for a in args]
+        except ValueError:
+            return self.out(f"  bad number in: {line}")
+        fn = {"help": self.help, "center": self.center, "neutral": self.neutral, "drift": self.drift,
+              "step": self.step, "ratio": self.ratio, "show": self.show, "save": self.save,
+              "steps-clear": self.steps_clear, "place": self.place}.get(cmd)
+        if fn is None:
+            return self.out(f"  unknown: {line}   (:help)")
+        try:
+            fn(*nums)
+        except TypeError:
+            self.out(f"  wrong arguments: {line}   (:help)")
+
+    def help(self):
+        self.out(CAL_HELP)
+
+    def center(self, seconds=3.0):
+        self.out(f"  hold the ball still at the pivot, beam level... ({seconds:g} s)")
+        rows = self._record(seconds)
+        m = calib.robust_mean([r["dist_mm"] for r in rows])
+        if m is None:
+            return self.out("  no echo: is the ball in front of the sensor?")
+        self.cal["d_center_mm"] = round(m["mean_mm"], 1)
+        reply = self._push_k()
+        self._log(f"d_center_mm = {self.cal['d_center_mm']} (std {m['std_mm']:.2f} mm, n {m['n']}, "
+                  f"rejected {m['rejected']})  -> {reply}")
+
+    def neutral(self, deg):
+        if not self._stopped():
+            return
+        if not 0 <= deg <= 180:
+            return self.out("  neutral must be 0..180")
+        reply = self._cmd(f"N {deg}")
+        if not (reply or "").startswith("OK"):
+            return self.out(f"  ESP: {reply}")
+        self.cal["neutral_deg"] = round(deg, 1)
+        self._log(f"neutral_deg = {self.cal['neutral_deg']}  -> {reply}")
+
+    def drift(self, seconds=2.0):
+        if not self._stopped():
+            return
+        self.out(f"  release the ball at rest near the pivot now ({seconds:g} s)")
+        rows = self._record(seconds)
+        if not rows:
+            return self.out("  no telemetry")
+        t, x = calib.motion_window(rows, rows[0]["t_ms"], self.value("d_center_mm"), self._gate(),
+                                   self.beam["travel_mm"], skip_s=0.0)
+        fit = calib.fit_accel(t, x)
+        if fit is None:
+            return self.out("  too few valid readings for a fit")
+        corr = calib.neutral_correction(fit["a"], self.value("linkage_ratio"), int(self.value("sign")),
+                                        self.ball)
+        new = round(self.value("neutral_deg") + corr, 1)
+        self._log(f"drift a = {fit['a']:.1f} mm/s^2 (fit rms {fit['rms']:.1f} mm, n {fit['n']}) at "
+                  f"neutral {self.value('neutral_deg')} -> suggest neutral {new}  "
+                  f"(uses ratio {self.value('linkage_ratio')}, sign {int(self.value('sign'))})")
+        if abs(fit["a"]) < 15:
+            self.out("  drift is tiny: neutral is good")
+        else:
+            self.out(f"  type  :neutral {new}  then :drift again")
+
+    def step(self, delta, seconds=1.5):
+        if not self._stopped():
+            return
+        if not 0 < abs(delta) <= 20:
+            return self.out("  step must be 0 < |deg| <= 20 servo degrees")
+        n0 = self.value("neutral_deg")
+        self.out(f"  ball at rest near the pivot; servo {n0} -> {n0 + delta:g} for {seconds:g} s")
+        start = len(self.rec.rows)
+        reply = self._cmd(f"A {n0 + delta}")
+        if not (reply or "").startswith("OK"):
+            self._cmd(f"A {n0}")
+            return self.out(f"  ESP: {reply}")
+        time.sleep(seconds)
+        self._cmd(f"A {n0}")
+        time.sleep(0.15)
+        rows = list(self.rec.rows[start:])
+        if not rows:
+            return self.out("  no telemetry")
+        t, x = calib.motion_window(rows, rows[0]["t_ms"], self.value("d_center_mm"), self._gate(),
+                                   self.beam["travel_mm"])
+        fit = calib.fit_accel(t, x)
+        if fit is None:
+            return self.out("  too few valid readings for a fit (ball hit an end at once? use a smaller step)")
+        one = calib.sign_and_ratio(fit["a"], delta, self.ball)
+        self.steps.append({"delta": delta, "a": fit["a"]})
+        self._log(f"step {delta:+g}: a = {fit['a']:.1f} mm/s^2 (rms {fit['rms']:.1f} mm, n {fit['n']}) "
+                  f"-> tilt {one['tilt_deg']:.2f} deg, sign {one['sign']:+d}, ratio {one['ratio']:.4f}")
+        both = calib.average_steps(self.steps)
+        if both is None:
+            return self.out("  now a step the other way (e.g. :step %g) to cancel the neutral offset" % -delta)
+        res = calib.sign_and_ratio(both["a_step"], both["delta"], self.ball)
+        self.cal["sign"] = res["sign"]
+        self.cal["linkage_ratio"] = round(res["ratio"], 4)
+        reply = self._push_k()
+        corr = calib.neutral_correction(both["a_offset"], res["ratio"], res["sign"], self.ball)
+        self._log(f"from {len(self.steps)} steps: sign {res['sign']:+d}, linkage_ratio "
+                  f"{self.cal['linkage_ratio']}  -> {reply}")
+        if abs(both["a_offset"]) >= 15:
+            self.out(f"  neutral offset seen (a {both['a_offset']:.0f} mm/s^2): try  "
+                     f":neutral {round(n0 + corr, 1)}")
+
+    def ratio(self, servo_deg, beam_deg):
+        if servo_deg == 0 or beam_deg == 0:
+            return self.out("  both angles must be non-zero")
+        self.cal["sign"] = 1 if servo_deg * beam_deg > 0 else -1
+        self.cal["linkage_ratio"] = round(abs(beam_deg / servo_deg), 4)
+        reply = self._push_k()
+        self._log(f"inclinometer: sign {self.cal['sign']:+d}, linkage_ratio {self.cal['linkage_ratio']}"
+                  f"  -> {reply}")
+
+    def steps_clear(self):
+        self.steps.clear()
+        self.out("  step results cleared")
+
+    def show(self):
+        for k in ("d_center_mm", "neutral_deg", "sign", "linkage_ratio"):
+            new = self.cal.get(k)
+            self.out(f"  {k:14s} config {self.beam[k]!s:8s}" + (f" -> {new}" if new is not None else ""))
+        if self.plant is not None:
+            self.out(f"  (fake plant truth: {self.plant.truth})")
+
+    def save(self):
+        if not self.cal:
+            return self.out("  nothing calibrated yet")
+        update_config_keys({f"beam.{k}": v for k, v in self.cal.items()}, self.config_path)
+        self.beam.update(self.cal)
+        self._log("saved " + ", ".join(f"{k}={v}" for k, v in self.cal.items()))
+        self.cal.clear()
+
+    def place(self, x_mm=0.0):
+        if self.plant is None:
+            return self.out("  :place only works with --port fake --plant")
+        self.plant.place(x_mm)
+        self.out(f"  fake ball placed at x = {x_mm:g} mm")
 
 
 def _arrays(rows):
@@ -315,7 +527,7 @@ def run_headless(rec, stop, deadline):
     rec.poll()
 
 
-def _stdin_loop(rec, stop):
+def _stdin_loop(rec, stop, cal=None):
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -324,6 +536,9 @@ def _stdin_loop(rec, stop):
             stop.set()
             return
         try:
+            if line.startswith(":") and cal is not None:
+                cal.handle(line)  # calibration helper, not sent as is
+                continue
             rec.send(line)
         except OSError:
             stop.set()
@@ -376,9 +591,11 @@ def main():
         rec.event(rec.t0, "rx", reply)
     print(f"Recording to {run_dir}")
     print("Type a command for the ESP (E = enable, S = stop, T <mm>, ...), q to quit.")
+    print("Calibration: :help  (:center, :neutral, :drift, :step, :ratio, :show, :save)")
+    cal = Calibrator(rec, beam, args.config, plant=plant)
 
     stop = threading.Event()
-    threading.Thread(target=_stdin_loop, args=(rec, stop), daemon=True).start()
+    threading.Thread(target=_stdin_loop, args=(rec, stop, cal), daemon=True).start()
     deadline = time.perf_counter() + args.seconds if args.seconds > 0 else None
     aborted = None
     try:
