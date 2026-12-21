@@ -11,6 +11,7 @@ The repo started as a camera-based ball-on-plate project. The camera code was re
 - `docs/1d-prototype-update.md` — **governs the design**: sensor options, pin map, firmware requirements, decision history. Its §3 mechanics (V-channel, tube post) are superseded.
 - `docs/1d-prototype-build-specs.md` — **governs the mechanics**: the actual 1 cm cardboard build (cutting list, base, post, beam, planned servo/tower), beam geometry and its numbers (travel, tilt limit, sensor range).
 - `docs/implementation-plan.md` — roadmap, conventions, protocol v1 (§4), metrics, success levels, decision log. Read it before adding features; its "Current state" and phase gates say what is done and what comes next.
+- `docs/sensor-test.md` — sensor-only test procedure (Uno + HC-SR04, no servo): wiring, runs, pass/fail, config outputs.
 - `docs/ball-balancing-project.md` — original plate spec; still the reference for the ball model, PID design, metrics and risk strategy (§ numbers in code point here).
 
 ## Commands
@@ -25,12 +26,13 @@ uv run bb-sim [--save]                    # Phase 2 gain study (camera loop); fi
 uv run bb-sim --beam [--save]             # Phase 3 beam study; figures -> docs/figures/beam_*, --save writes beam.pid (only if the gate passes)
 uv run bb-latency [--n 1000] [--port fake] [--save]   # serial RTT to the ESP; --save writes latency_ms.serial_rtt
 uv run bb-beam [--port fake] [--seconds N] [--no-plot] [--note "..."]   # push beam config, record D telemetry, live plot
+uv run bb-sensor-report [--since YYYYmmdd-HHMM] [--save]   # grade the sensor-only test (docs/sensor-test.md) from bb-beam runs by --note; --save writes d_center/gate/beam.sim keys
 
 arduino-cli compile firmware/ball_balancing
 arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing   # FQBN esp8266:esp8266:nodemcuv2 (sketch.yaml)
-```
 arduino-cli compile firmware/ball_balancing_uno              # Uno port, FQBN arduino:avr:uno (needs core arduino:avr + lib Servo)
 arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing_uno   # the Uno in use is a CH340 clone (genuine Uno: /dev/ttyACM0)
+```
 
 `bb-latency` and `bb-beam` need the ESP (or `--port fake`; for `bb-beam` that is a FakeESP with a demo sensor). `bb-sim` and tests are pure software. `bb-beam --port fake --plant` = FakeESP driving a simulated ball (`beam.ball_plant`: true neutral 93 / ratio 0.17 / sign −1; same physics as the sim — servo writes → `DelayLine` → `ServoChain` → `ball_accel` — with `beam.sim` noise, outliers and dropouts) to practise calibration.
 
@@ -47,6 +49,8 @@ arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing_uno   # the Uno in us
 **Digital twin (planned, plan D6/§3.1):** the calibrated sim stepped by the ESP's `D` telemetry (`twin.py`): ESP `t_ms` as time base, driven by the real `u_deg`, observer-corrected; one-step residual `x − x̂` for monitoring. Laptop-side and diagnostic only — the ESP loop never depends on it. Same code runs live and on logged CSVs (replay, fault injection).
 
 **Serial link (`link.py`):** line-based ASCII at 115200. Background reader thread queues `(perf_counter, text)`; `expect(prefix)` waits for a line by first word, stashing others in `.other`. Opening the port resets the ESP, so the handshake waits for `READY <ver>` (falls back to `?`→`PONG`) and warns if version ≠ `FW_VERSION`. `Link("fake")` uses in-process `FakeESP`, which mirrors the firmware's replies — **keep `FakeESP`, `FW_VERSION`, `firmware/ball_balancing/ball_balancing.ino` and the Uno port `firmware/ball_balancing_uno/ball_balancing_uno.ino` in sync** when changing the protocol, filter or PID (both sketches: same commands, byte-identical replies, same `FW_VERSION`; only board code differs, 1D update §5.1b). Firmware v1.0 is the standalone beam controller; its commands are listed in the `.ino` header (protocol: plan §4). `FakeESP` runs the same filter + PID through `filters.BeamFilter` and `controllers.BeamLoop` (Python twins of the firmware's `BeamFilter`/`BeamLoop`, checked by the `R` → `RD` replay parity test) — change both sides together. `FakeESP(clock=...)` takes a simulated clock (offline sessions; nothing else reads real time) and reports every servo change to `servo_listener(t_s, deg)`; due ticks run before each command. `FakeESP(sensor=f)` (opt-in, `Link("fake", fake=...)`) also sends `D` telemetry every period, mirroring the firmware's `processSample` (watchdog 200 ms after the last accepted reading, timer restarted by `E`); plain `Link("fake")` sends none, which the reply tests rely on.
+
+**Sensor test report (`sensor_report.py`, `bb-sensor-report`):** picks the `docs/sensor-test.md` runs from `logs/*_beam` by `--note` (`empty beam`, `still P<n> <pos>mm`, `slow roll`, `remove/replace`; latest wins, `smoke` ignored), grades from RAW `dist_mm` (not the firmware gate), writes `logs/*_sensor-report/`.
 
 **Run logging (`runlog.py`):** `new_run(tag, cfg)` creates `logs/<YYYYmmdd-HHMMSS>_<tag>/` with a config snapshot and `meta.json` (git commit + dirty flag). Every measurement/sim tool logs this way; `logs/` is gitignored.
 

@@ -17,6 +17,7 @@ dependencies = [
 bb-beam = "ball_balancing.beam:main"
 bb-latency = "ball_balancing.latency:main"
 bb-sim = "ball_balancing.sim.study:main"
+bb-sensor-report = "ball_balancing.sensor_report:main"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
