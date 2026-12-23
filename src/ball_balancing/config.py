@@ -64,7 +64,7 @@ DEFAULT_CONFIG = {
         # Beam simulation (sim/model.py SimParams.from_beam_config). ESTIMATES until Phase 4
         # measures them: noise/outliers from still-ball runs, delay + tau from the step test.
         "sim": {
-            "ball": "pingpong",  # or "solid"
+            "ball": "solid_v93",  # solid rubber ball in the 93 deg V-channel; or "pingpong", "solid" (flat)
             "delay_ms": 5.0,  # echo + compute + servo onset; PWM frame and sampling are simulated
             "noise_mm": 2.0,  # ultrasonic noise on a round ball, 1 sigma
             "outlier_rate": 0.03,  # readings replaced by a random 0-400 mm echo

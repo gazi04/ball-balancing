@@ -336,7 +336,7 @@ All thresholds live in config. The defaults are:
 - [ ] Horn radius → linkage ratio (tab hole 8 cm from the pivot; expected 0.13–0.19)
 - [ ] Balance point → pivot position, real travel (expected −70 … +136 mm)
 - [ ] `d_center_mm` (expected ≈ 116 mm), usable range, sensor noise σ, outlier rate, rail echoes, achievable update rate
-- [ ] Ball (40 mm ping-pong vs 50–60 mm plastic ball)
+- [ ] Ball: 27–28 mm in use (2026-12-22), solid rubber, k_b ≈ 0.57 in the ≈ 93° V (`beam.sim.ball` = `solid_v93`)
 - [ ] Neutral angle, max safe tilt
 - [x] Camera loop delay measured (comparison only): 114.5 ms, 30 fps
 - [x] Deadline: **2027-01-26**

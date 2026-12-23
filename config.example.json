@@ -49,7 +49,7 @@
       "i_zone_mm": 20.0
     },
     "sim": {
-      "ball": "pingpong",
+      "ball": "solid_v93",
       "delay_ms": 5.0,
       "noise_mm": 2.0,
       "outlier_rate": 0.03,

@@ -31,6 +31,9 @@ import numpy as np
 
 G_MM = 9810.0  # mm/s^2
 BALL_FACTOR = {"pingpong": 3 / 5, "solid": 5 / 7}  # m r^2 / (m r^2 + J), spec §5.1
+# Solid ball on both walls of the real ~93 deg V-channel: it rolls on the smaller radius
+# r * sin(half angle), so J counts more: k = 1 / (1 + 0.4 / sin^2(46.5 deg)) = 0.568
+BALL_FACTOR["solid_v93"] = 1 / (1 + 0.4 / float(np.sin(np.radians(93 / 2))) ** 2)
 PLATE_TILT_LIMIT_DEG = 15.0  # mechanical stop of the camera-era plate
 DT_PLANT = 0.002  # plant step of the fake plant / twin (s); SimParams.dt for the sim
 OUTLIER_MAX_MM = 400.0  # ultrasonic outliers: uniform 0..this (rails, far end, multipath)

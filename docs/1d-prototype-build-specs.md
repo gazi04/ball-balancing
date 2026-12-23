@@ -79,7 +79,10 @@ Coordinate words: the **sensor end** ("S") and the **far end**.
 ### V-channel as built (2026-12-22, current)
 
 - **Channel:** V-shaped; the ball touches both walls. Opening angle **≈ 93°**. Total length ~30 cm, the sensor takes
-  ~2 cm. Ball: **solid rubber, 27–28 mm**: its centre rides ≈ 19 mm above the bottom of the V.
+  ~2 cm. Ball: **solid rubber, 27–28 mm**: its centre rides ≈ 19 mm above the bottom of the V. Rolling on two
+  walls lowers its acceleration factor k_b: ≈ 0.44 hollow / 0.57 solid (flat surface: 0.60 / 0.71).
+  The beam sim, twin and calibration use
+  0.57 (`beam.sim.ball` = `solid_v93`).
 - **Sensor:** inside the V at the S end, both cans pointing along the channel, centred, as close as
   possible to the height of the ball's centre, not touching the ball's path.
 - **Far barrier:** flat piece glued square across the far end, at least as high as the ball's centre
