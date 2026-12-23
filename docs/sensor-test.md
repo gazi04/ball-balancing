@@ -1,5 +1,6 @@
 # Sensor-only test (Arduino Uno + HC-SR04 on the beam)
 
+
 **Goal:** check that the HC-SR04 on the beam sees the ball, reads its position correctly along
 the whole travel, and is quiet enough to balance with. Nothing else is connected: no servo, no
 charger. This is plan Phase 4 step 1 (sensor characterisation + rail-echo check). The numbers it
@@ -44,20 +45,23 @@ If there is no `READY`: wrong port, or the upload failed.
 
 ## 3. Marks on the beam
 
-Positions are measured as the **ball centre's distance from the sensor plate's inner face**
-(build spec §4/§5). Pencil a mark on a rail at each:
+The beam is a **V-channel** with the sensor inside it at one end and a barrier at the other,
+**28 cm** from the sensor front to the barrier (build spec §5). Positions are the **ball centre's
+distance from the front of the sensor's two metal cans**. Pencil a mark on a channel edge at each:
 
-| Mark | Centre from plate | Where |
+| Mark | Centre from sensor front | Where |
 |---|---|---|
-| P1 | 6 cm | ball against the stopper |
+| P1 | 6 cm | ball against the near stopper |
 | P2 | 9 cm | |
-| P3 | 13 cm | **pivot** (→ `d_center_mm`) |
-| P4 | 18 cm | |
-| P5 | 23 cm | |
-| P6 | 28 cm | ball against the far end cap |
+| P3 | 13 cm | **pivot** (→ `d_center_mm`); if the real balance point is elsewhere, see below |
+| P4 | 17 cm | |
+| P5 | 21.5 cm | |
+| P6 | 26.6 cm | 28 mm ball touching the far barrier (28 cm − ball radius) |
 
-Expected reading ≈ centre − ball radius − sensor depth (transducer front to plate face, ~1–1.5 cm),
-so roughly 30–40 mm at P1 up to ~250–260 mm at P6. The exact offset doesn't matter; it must be
+Expected reading ≈ centre − ball radius, so for the 28 mm ball ~46 mm at P1 up to ~252 mm at P6;
+the empty beam reads the barrier at ~280 mm. If a mark can't be reached (bigger ball, thicker
+barrier), measure the real position and put that number in the note. The report takes the pivot from
+the run nearest 130 mm (within 15 mm); with another pivot, set `beam.d_center_mm` with `:center`. The exact offset doesn't matter; it must be
 **the same at every mark**.
 
 Keep the beam level and still (prop it, or hold the post) so the ball stays at the mark. Use
@@ -74,7 +78,8 @@ One run per line; each saves to `logs/<timestamp>_beam/`. The `--note` records w
 | 8 | **Slow roll**: push the ball slowly from P1 to P6 and back, twice | `uv run bb-beam --seconds 20 --note "slow roll"` (live plot on) |
 | 9 | **Hand test**: lift the ball off and put it back a few times | `uv run bb-beam --seconds 15 --note "remove/replace"` |
 
-Optional: if you have the second ball (40 mm ping-pong vs 50–60 mm plastic), repeat runs 4 and 7
+Optional: the 28 mm ball in use is small (weak echo, only ~28 mm between ball-at-barrier and barrier
+readings). If you have a bigger one (40 mm ping-pong), repeat runs 4 and 7
 (P3, P6) with it; the better one at P6 wins.
 
 After each run the terminal prints `invalid …  outlier …  dist <mean> ± <std> mm`. Write them in
@@ -85,10 +90,10 @@ the table in §6 as you go. Raw readings are in `telemetry.csv` (`dist_mm`, −1
 | Check | Run | Pass | Usable (note it) | Fail → what to do |
 |---|---|---|---|---|
 | Loop rate | all | ≈ 33 Hz, late < 5 % | — | board problem → fall back to ESP (plan D7) |
-| Empty beam | 1 | `-1` (no echo) or ≈ far end cap (> 260 mm) | rare short readings < 5 % | short readings (< 250 mm) = **rail echo** → tilt the sensor up slightly, raise it, or narrow `max_mm` |
+| Empty beam | 1 | `-1` (no echo) or ≈ far barrier (~280 mm) | rare short readings < 5 % | short readings (< 230 mm) = **channel-wall or stopper echo** → tilt the sensor up slightly, raise it, or narrow `max_mm` |
 | Noise (still) | 2–7 | std ≤ 3 mm | ≤ 8 mm (sim limit) | > 8 mm → bigger/smoother ball, re-aim sensor, VL53L0X |
 | Dropouts / outliers (still) | 2–7 | invalid + outlier < 5 % | < 20 % (sim limit) | ≥ 20 % at a mark → that part of the travel is unusable; usually P6 (far, weak echo) |
-| Linearity | 2–7 | reading − position offset equal at all marks within ±5 mm | ±10 mm | bigger → sensor sees something else (rail, stopper) at some marks |
+| Linearity | 2–7 | reading − position offset equal at all marks within ±5 mm | ±10 mm | bigger → sensor sees something else (channel wall, stopper) at some marks |
 | Near end | 2 (P1) | valid, ≥ 30 mm | — | < 30 mm is outside the range gate → lower `beam.filter.min_mm` (HC-SR04 min ≈ 20 mm) or move the stopper |
 | Roll | 8 | smooth line in `plot.png`, no gaps or jumps along the whole travel | short gaps at the far end | dead zone / jumps → note where; same fixes as rail echo |
 | Remove/replace | 9 | reading jumps to the empty-beam value and back cleanly | — | — |
@@ -117,9 +122,9 @@ By hand, if needed:
 | P1 | 6 | | | | | |
 | P2 | 9 | | | | | |
 | P3 | 13 | | | | | |
-| P4 | 18 | | | | | |
-| P5 | 23 | | | | | |
-| P6 | 28 | | | | | |
+| P4 | 17 | | | | | |
+| P5 | 21.5 | | | | | |
+| P6 | 26.6 | | | | | |
 
 ## 7. What goes into config afterwards
 

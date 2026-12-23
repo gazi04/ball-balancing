@@ -195,9 +195,9 @@ Plant `ẍ = k_b·g·sin θ`, servo lag/rate/deadband/resolution, pure delay, no
 
    | Key | Start value | Reason |
    | --- | --- | --- |
-   | travel | **−70 … +150 mm** (asymmetric) | ball centre 6–28 cm from the sensor plate, pivot ≈ 13 cm from it (balance point, TBD) |
-   | `d_center_mm` | ≈ 100–110 mm | distance to the ball surface with the ball at the pivot ≈ 130 mm − ball radius − sensor depth; calibrated in Phase 4 |
-   | filter range gate | **30–300 mm** | expected readings ≈ 40–260 mm; tighter than the firmware fallback 20–400 mm so more bad echoes are rejected |
+   | travel | **−70 … +136 mm** (asymmetric; +150 before 2026-12-22) | ball centre 6–26.6 cm from the sensor front, pivot ≈ 13 cm from it (balance point, TBD) |
+   | `d_center_mm` | ≈ 116 mm | distance to the ball surface with the ball at the pivot ≈ 130 mm − ball radius; calibrated in Phase 4 |
+   | filter range gate | **30–265 mm** | expected readings ≈ 46–252 mm, far barrier ≈ 280 mm must be rejected; tighter than the firmware fallback 20–400 mm so more bad echoes are rejected |
    | `tilt_max_deg` | **≤ 8°** | beam hits the ear tops at ≈ ±10°; leave margin (the camera-era `pid.tilt_max_deg` = 10 is not used for the beam) |
    | `linkage_ratio` | 0.13–0.19 | horn radius 1–1.5 cm / tab hole **8 cm** from the pivot |
    | `sign` | from the sign check | the tab is on the far (+x) side: tab up → far end up = **negative** tilt (Phase 4 step 2.3) |
@@ -334,8 +334,8 @@ All thresholds live in config. The defaults are:
 - [x] Sensor: **HC-SR04** (5 V), in hand. Uno: ECHO direct, VCC from the Uno 5V for the sensor-only test, external 5 V once the servo is wired; ESP fallback: ECHO through a 1 kΩ/2 kΩ divider
 - [x] Which beam end carries the sensor vs the servo: sensor at one end, servo tab 8 cm from the pivot on the far side (build spec §5) → servo `sign` still set by the sign check (Phase 4 step 2.3)
 - [ ] Horn radius → linkage ratio (tab hole 8 cm from the pivot; expected 0.13–0.19)
-- [ ] Balance point → pivot position, real travel (expected −70 … +150 mm)
-- [ ] `d_center_mm` (expected ≈ 100–110 mm), usable range, sensor noise σ, outlier rate, rail echoes, achievable update rate
+- [ ] Balance point → pivot position, real travel (expected −70 … +136 mm)
+- [ ] `d_center_mm` (expected ≈ 116 mm), usable range, sensor noise σ, outlier rate, rail echoes, achievable update rate
 - [ ] Ball (40 mm ping-pong vs 50–60 mm plastic ball)
 - [ ] Neutral angle, max safe tilt
 - [x] Camera loop delay measured (comparison only): 114.5 ms, 30 fps
@@ -365,6 +365,7 @@ All thresholds live in config. The defaults are:
 | 2026-12-19 | Professor OK'd the 1D-only scope with ultrasonic sensing | open item closed |
 | 2026-12-19 | Beam start values from the 1 cm cardboard build spec: asymmetric travel −70 … +150 mm, range gate 30–300 mm, tilt_max ≤ 8°, d_center ≈ 100–110 mm, lever 8 cm; firmware defaults stay generic fallbacks | ears limit tilt to ±10°; pivot off-centre; rails close to the sensor cone |
 | 2026-12-20 | D7: **Arduino Uno first**, ESP8266 + divider as fallback; Uno port as a second sketch (`firmware/ball_balancing_uno/`) with the same protocol and `FW_VERSION`; ESP sketch kept unchanged; first test = sensor on the beam | 5 V logic, no divider that could fail and damage the ESP; WiFi not needed; laptop side unchanged |
+| 2026-12-22 | Beam as built is a **V-channel**, sensor inside it, 28 cm clear to a far barrier: travel −70 … +136 mm, range gate 30–265 mm, d_center ≈ 116 mm; sensor-test marks now from the sensor front (P4–P6 = 17 / 21.5 / 26.6 cm). Phase 3 results above used the old travel; re-run with measured values | real build; the barrier's own echo (~280 mm) must not pass as the ball |
 
 ### Success levels (replaces spec §11.3)
 

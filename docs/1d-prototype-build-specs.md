@@ -11,6 +11,11 @@
 > Tower, servo mounting, push rod and fitting the beam onto the pivot are **not yet detailed**
 > (planned layout is in §6).
 
+> **Update 2026-12-22 — the beam as built is a V-channel**, not the flat strip with rails. The sensor
+> sits inside the V at one end; **28 cm clear length** from the sensor front to the far barrier.
+> This replaces pieces A, B and E of §2 and steps 1–6 of §5 (kept as history); §5 "V-channel as
+> built" and the geometry table are current.
+
 ---
 
 ## 1. Material and key design choices
@@ -71,6 +76,22 @@ tab ~1.5 × 1.5 cm with a 2 mm hole, paperclip (push rod), zip tie, tape, 200–
 
 Coordinate words: the **sensor end** ("S") and the **far end**.
 
+### V-channel as built (2026-12-22, current)
+
+- **Channel:** V-shaped; the ball touches both walls. Opening angle **≈ 93°**. Total length ~30 cm, the sensor takes
+  ~2 cm. Ball: **solid rubber, 27–28 mm**: its centre rides ≈ 19 mm above the bottom of the V.
+- **Sensor:** inside the V at the S end, both cans pointing along the channel, centred, as close as
+  possible to the height of the ball's centre, not touching the ball's path.
+- **Far barrier:** flat piece glued square across the far end, at least as high as the ball's centre
+  (≈ the full ball height is safer). Its inner face is 28 cm from the sensor front. It reads ~280 mm
+  with no ball, so the range gate must stay below that (`max_mm` 265).
+- **Near stopper:** small and **low** piece in the bottom of the V that stops the ball surface ≥ 3–4 cm
+  from the sensor (HC-SR04 minimum ~2 cm) without blocking the sound path.
+- Both stops are fitted **before** finding the balance point (step 7): their weight moves it.
+- The saddles (steps 8, 10) need a V-shaped notch on top, since the underside of the V is not flat.
+
+### Original flat beam (steps 1–6 superseded)
+
 1. **Bottom strip A:** mark lines 1 cm from each long edge.
 2. **Rails B:** glue one along each long edge, flush with the outer edges and ends; press ~1 h.
    Inner gap **2.5 cm** along the whole length. Channel: 4.5 cm wide, 2 cm tall overall.
@@ -101,16 +122,15 @@ Coordinate words: the **sensor end** ("S") and the **far end**.
 
 | Quantity                                           | Value                                                 |
 | -------------------------------------------------- | ----------------------------------------------------- |
-| Beam overall length                                | ~32 cm (30 cm strip + 1 cm plate + 1 cm end cap)      |
-| Rail inner gap / channel width                     | 2.5 cm / 4.5 cm                                       |
-| Beam bottom above skewer axis                      | ~1.3 cm (straw radius ~0.3 + saddle 1.0)              |
-| Beam bottom above base top                         | ~14.8–15 cm                                           |
-| Rail tops above base top                           | ~16.8–17 cm                                           |
+| Clear length, sensor front to far barrier          | **28 cm** (V-channel)                                 |
+| V opening angle / channel width                    | ≈ 93° / TBD                                                   |
+| Beam bottom above skewer axis                      | TBD (V-notched saddle)                                |
+| Beam bottom above base top                         | TBD                                                   |
 | Allowed tilt before beam hits ear tops             | ~±10° → controller `tilt_max` **≤ 8°** (margin)       |
-| Ball travel (center), from sensor plate inner face | ~6 cm (at stopper) to ~28 cm (at end cap)             |
-| Ball travel around the pivot (pivot ≈ 13 cm, TBD)  | **≈ −70 … +150 mm — asymmetric**; setpoints stay ≥ 20 mm inside |
-| Sensor reading range expected                      | ~4–26 cm (distance to ball surface = center − radius) → range gate **30–300 mm** |
-| `d_center` (reading with the ball at the pivot)    | ≈ 100–110 mm (pivot − ball radius − sensor depth; calibrate) |
+| Ball travel (center), from sensor front            | ~6 cm (at stopper) to ~26.6 cm (28 mm ball at barrier) |
+| Ball travel around the pivot (pivot ≈ 13 cm, TBD)  | **≈ −70 … +136 mm — asymmetric**; setpoints stay ≥ 20 mm inside |
+| Sensor reading range expected                      | ~4.6–25 cm (distance to ball surface = center − radius) → range gate **30–265 mm** |
+| `d_center` (reading with the ball at the pivot)    | ≈ 116 mm (pivot − ball radius; calibrate) |
 | Tab hole distance from pivot                       | 8 cm (far side)                                       |
 
 ## 6. Planned (not yet detailed): tower, servo, push rod, fitting the beam
@@ -138,7 +158,7 @@ Coordinate words: the **sensor end** ("S") and the **far end**.
   fixed convention, implementation plan §2). Geometrically `x = d + r_ball + x_plate_offset − x_pivot`,
   where `x_pivot` (pivot distance from the plate inner face) is **TBD** after step 7; the firmware uses
   `x = d − d_center`, and `d_center` is calibrated with the ball at the pivot (absorbs all offsets).
-- Update the beam simulation (`src/ball_balancing/sim/model.py`, plan Phase 3) parameters: beam travel ≈ −7 … +15 cm around the pivot (asymmetric, TBD), linkage 0.13–0.19,
+- Update the beam simulation (`src/ball_balancing/sim/model.py`, plan Phase 3) parameters: beam travel ≈ −7 … +13.6 cm around the pivot (asymmetric, TBD), linkage 0.13–0.19,
   tilt limit ±10°, ultrasonic rate 30–40 Hz, low delay, higher noise with outliers.
 - Calibrate the servo **sign** on the build: pushing the tab up raises the far end, so the ball
   rolls toward the sensor (−x). In the plan's frame (+x away from the sensor, +tilt = far end down)
@@ -158,4 +178,4 @@ Coordinate words: the **sensor end** ("S") and the **far end**.
 - Horn radius used, tab-hole height, rod length → linkage ratio.
 - Real ear gap (should be 2 cm) vs saddle width 1.8 cm.
 - ~~Sensor model actually bought~~ HC-SR04 in hand; on the Uno (first choice) it is wired direct, the 1 kΩ/2 kΩ ECHO divider is only for the ESP fallback.
-- Ball choice (40 mm ping-pong vs 50–60 mm light plastic ball).
+- Ball: 27–28 mm solid rubber in use (2026-12-22).

@@ -4,7 +4,7 @@ bb-sensor-report: evaluate the sensor-only test (docs/sensor-test.md) from its b
 Finds the runs by their --note (latest run of each kind wins):
   "empty beam"                     -> rail-echo check
   "still P3 130mm" / "still 130mm"  -> ball held still; position = ball centre from the
-                                      sensor plate in mm (P1..P6 alone = the doc's marks)
+                                      sensor front in mm (P1..P6 alone = the doc's marks)
   "slow roll"                      -> coverage / gaps / jumps along the travel
   "remove/replace"                 -> ball lifted off and put back (informational)
 Notes containing "smoke" and anything else are ignored.
@@ -35,8 +35,9 @@ from . import runlog
 from .analysis.metrics import loop_stats
 from .config import CONFIG_PATH, load_config, update_config_keys
 
-# Marks of docs/sensor-test.md §3: ball centre from the sensor plate inner face, mm.
-MARKS_MM = {"P1": 60.0, "P2": 90.0, "P3": 130.0, "P4": 180.0, "P5": 230.0, "P6": 280.0}
+# Marks of docs/sensor-test.md §3: ball centre from the sensor front, mm.
+# V-channel, 28 cm clear from the sensor front to the far barrier; P6 = 28 mm ball touching it.
+MARKS_MM = {"P1": 60.0, "P2": 90.0, "P3": 130.0, "P4": 170.0, "P5": 215.0, "P6": 266.0}
 PIVOT_MM = 130.0           # P3; d_center = reading there
 HCSR04_MIN_MM = 20.0       # sensor's own minimum range
 OUTLIER_MM = 20.0          # still run: reading this far from the median = outlier
@@ -235,7 +236,7 @@ def analyse(runs, cfg):
     # band of readings that are "the ball"
     if measured:
         lo = stills[measured[0]]["mean_mm"] - 20
-        hi = stills[measured[-1]]["mean_mm"] + 30
+        hi = stills[measured[-1]]["mean_mm"] + 14  # barrier reads one ball diameter (~28 mm) further
         far = stills[measured[-1]]["mean_mm"] - 20
     else:
         lo, hi, far = HCSR04_MIN_MM, filt["max_mm"], 250.0
@@ -360,7 +361,7 @@ def save_plot(path, rep, runs):
         if lin:
             a1.plot(p, lin["slope"] * p + lin["intercept_mm"], "--", lw=1,
                     label=f"fit: slope {lin['slope']:.3f}")
-    a1.set_xlabel("ball centre from sensor plate (mm)")
+    a1.set_xlabel("ball centre from sensor front (mm)")
     a1.set_ylabel("reading (mm)")
     a1.set_title("Still runs")
     a1.grid(alpha=0.3)

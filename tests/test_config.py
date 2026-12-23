@@ -50,8 +50,8 @@ def test_beam_commands_accepted_by_fake_esp():
     default beam values are legal for firmware v1.0."""
     expected = [
         "OK N 90.0",
-        "OK K 0.1500 1 8.00 105.0",
-        "OK F 3 50.0 30.0 300.0 30",
+        "OK K 0.1500 1 8.00 116.0",
+        "OK F 3 50.0 30.0 265.0 30",
         "OK G 0.0280 0.0000 0.0280 5.00 2.00 20.0",
         "OK T 0.0",
     ]

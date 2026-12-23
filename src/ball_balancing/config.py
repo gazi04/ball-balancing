@@ -42,14 +42,14 @@ DEFAULT_CONFIG = {
         "neutral_deg": 90.0,  # servo angle with the beam level (N; calibrate with A)
         "linkage_ratio": 0.15,  # beam deg per servo deg = horn radius / 8 cm tab distance
         "sign": 1,  # +1 / -1: makes +tilt pull the tab down (open-loop sign check)
-        "d_center_mm": 105.0,  # sensor reading with the ball at the pivot: x = d - d_center
-        "travel_mm": [-70.0, 150.0],  # ball x limits around the pivot (asymmetric)
+        "d_center_mm": 116.0,  # sensor reading with the ball at the pivot: x = d - d_center
+        "travel_mm": [-70.0, 136.0],  # ball x limits around the pivot (asymmetric)
         "target_mm": 0.0,  # setpoint (T); 0 = pivot
         "filter": {  # F: firmware BeamFilter + loop period
             "median_n": 3,
             "jump_mm": 50.0,
-            "min_mm": 30.0,  # range gate; expected readings ~40-260 mm
-            "max_mm": 300.0,
+            "min_mm": 30.0,  # range gate; expected ball readings ~46-252 mm
+            "max_mm": 265.0,  # below the far barrier's own echo (~280 mm)
             "period_ms": 30,  # loop = sensor period, 25-100 ms
         },
         "pid": {  # G + K's tilt limit; same keys as the camera `pid` (PID.from_config)
