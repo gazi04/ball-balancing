@@ -16,6 +16,15 @@
 > This replaces pieces A, B and E of §2 and steps 1–6 of §5 (kept as history); §5 "V-channel as
 > built" and the geometry table are current.
 
+> **Update 2026-12-23 — no sensor on the beam:** the ball is measured by the laptop webcam (plan D8).
+> - Take the HC-SR04 off; keep a stopper at that end (still called the **S end**; +x still points away
+>   from it). This frees ~2 cm, so clear length, travel and balance point must be **measured again**.
+> - Both stops must hold the ball, but no longer need to suit a sound echo.
+> - The camera must see the ball along the whole channel: look down into the V, and keep the area above
+>   the channel free. Two marks on the channel at a known distance are needed for calibration.
+> - The rails tried on 2026-12-23 only served the ultrasonic sensor; the ball can run in the bare V.
+> - Sensor details in §1, §5, §7 and the sensor rows of the geometry table are history.
+
 ---
 
 ## 1. Material and key design choices
@@ -180,5 +189,6 @@ Coordinate words: the **sensor end** ("S") and the **far end**.
 - Measured pivot position (balance point) and resulting x_pivot.
 - Horn radius used, tab-hole height, rod length → linkage ratio.
 - Real ear gap (should be 2 cm) vs saddle width 1.8 cm.
+- Clear length, travel and balance point **without the HC-SR04** (2026-12-23).
 - ~~Sensor model actually bought~~ HC-SR04 in hand; on the Uno (first choice) it is wired direct, the 1 kΩ/2 kΩ ECHO divider is only for the ESP fallback.
-- Ball: 27–28 mm solid rubber in use (2026-12-22).
+- Ball: 27–28 mm solid rubber in use (2026-12-22). A 36 mm ball was also tried on 2026-12-23. Choice for the camera: open (bright colour matters most).

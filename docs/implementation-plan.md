@@ -3,7 +3,8 @@
 **Scope (decided 2026-12-11): the project is the 1D ball-on-beam only.** No 2D plate will be built; the 1D system is the deliverable submitted for the course.
 
 Sources:
-- `docs/1d-prototype-update.md` (the "1D update") — **governs the design**: ultrasonic sensor read by the ESP8266, sensing → filtering → PID → servo all on the ESP. Its §3 mechanics are superseded by the build spec.
+- **D8 below (2026-12-23) — governs the sensing**: the laptop webcam measures the ball, the Uno runs filter → PID → servo. It overrides every "ultrasonic" statement in the older documents.
+- `docs/1d-prototype-update.md` (the "1D update") — governs the rest of the design (electronics, firmware rules, decision history). Its §3 mechanics are superseded by the build spec.
 - `docs/1d-prototype-build-specs.md` (the "build spec") — **governs the mechanics**: the 1 cm cardboard build and its geometry.
 - `docs/ball-balancing-project.md` (the "spec"; § numbers below refer to it) — the original ball-on-plate spec. Still the reference for the ball model (§5), PID design (§7.2–7.4), metrics (§10) and the risk strategy (§11). Its plate, camera and 2D parts are history.
 
@@ -16,22 +17,24 @@ Sources:
 
 ---
 
-## 0. Current state (2026-12-19)
+## 0. Current state (2026-12-23)
 
 | Item | Status | Notes |
 | --- | --- | --- |
+| **Ball sensing: webcam (D8)** | **decided 2026-12-23, not built yet** | Waiting on: camera view check, professor's OK. To do: firmware `M` command, camera code back from git, gains for the camera delay (§10) |
+| HC-SR04 on the beam | **tested 2026-12-23, failed** | Board, wiring and loop fine (33.3 Hz); the round ball is not measured reliably (`docs/sensor-test.md` §8) |
 | Phase 0 (housekeeping) | done | firmware in `firmware/ball_balancing/`, `config.json` at repo root + `config.example.json`, package split, pytest |
-| Phase 1 (camera pipeline, logging, link, latency) | done — **camera part no longer in the system** | Built when the plan was camera-based. Still useful: `runlog.py`, `link.py` + `FakeESP`, firmware **v0.2** bench commands (`?`, `LED`, `A`, `C`, `SWEEP`, `READY`, µs output), and the **measured camera loop delay** (serial RTT 4.6 ms, camera 81.2 ms, full camera loop 114.5 ms median) — the report's argument for the ultrasonic sensor |
+| Phase 1 (camera pipeline, logging, link, latency) | done — camera part removed 2026-12-11, **to be brought back for the beam (D8)** | Built when the plan was camera-based. Still useful: `runlog.py`, `link.py` + `FakeESP`, firmware **v0.2** bench commands (`?`, `LED`, `A`, `C`, `SWEEP`, `READY`, µs output), and the **measured camera loop delay** (serial RTT 4.6 ms, camera 81.2 ms, full camera loop 114.5 ms median) — now the delay the beam controller must be designed for |
 | Phase 2 (sim + gain study) | done for the **camera loop** (30 fps, 114.5 ms) | `sim/model.py`, `sim/study.py`, `docs/figures/sim_*`. Same plant equation as the beam; must be re-run with beam parameters (Phase 3) |
 | Design | decided; scope OK'd by the professor (2026-12-19) | 1D update §3–§5; D1–D6 below; mechanics in `docs/1d-prototype-build-specs.md` (1 cm cardboard) |
-| Beam hardware | **sensor in hand**; prototype build almost finished (2026-12-20) | **Arduino Uno** first (2026-12-20; HC-SR04 direct, no divider), fallback NodeMCU + 1 kΩ/2 kΩ divider on ECHO; SG90, **HC-SR04** |
+| Beam hardware | V-channel built; post, servo and linkage state to be confirmed | **Arduino Uno** (D7), SG90, laptop webcam (D8); NodeMCU as fallback board |
 | Sensor test report | **done (2026-12-20)**, tested on synthetic runs only | `bb-sensor-report` (`sensor_report.py`): finds the `docs/sensor-test.md` runs by `--note`, grades every check from raw readings, fills the results sheet, suggests `d_center_mm`, range gate and `beam.sim` noise; `--save` writes only those keys |
-| Uno firmware port | **written and compiled (2026-12-20), not yet on hardware** — flash 44 %, RAM 746 B (36 %) | `firmware/ball_balancing_uno/`, same protocol as v1.0 (1D update §5.1b); replies via `dtostrf` (byte-identity checked by `tests/hw` `test_replies` on the board). First use: sensor test on the beam |
-| Phase 3 (beam sim, `beam` config section) | **done with estimated parameters (2026-12-19); gate PASS** — re-run after Phase 4 measurements | `bb-sim --beam`: Kp 0.0742, Ki 0.01, Kd 0.0413 (in local `config.json` `beam.pid`), settles 0.81 s from +80 mm, delay margin 115 ms, push 200 mm/s → 47 mm / 0.92 s; figures `docs/figures/beam_*`. Config: `beam` section + `beam.sim` estimates |
+| Uno firmware port | **runs on the Uno (2026-12-23)**: telemetry 33.3 Hz, 0 % late in most runs, command → reply 3.8 ms median / 7.6 ms max (35 samples). `tests/hw` not run on it yet. Flash 44 %, RAM 746 B (36 %) | `firmware/ball_balancing_uno/`, same protocol as v1.0 (1D update §5.1b); replies via `dtostrf` (byte-identity checked by `tests/hw` `test_replies` on the board). |
+| Phase 3 (beam sim, `beam` config section) | **done with estimated parameters (2026-12-19); gate PASS** — re-run after Phase 4 measurements | `bb-sim --beam`: Kp 0.0742, Ki 0.01, Kd 0.0413 (in local `config.json` `beam.pid`; **for the ultrasonic delay — not usable with the camera**, D8), settles 0.81 s from +80 mm, delay margin 115 ms, push 200 mm/s → 47 mm / 0.92 s; figures `docs/figures/beam_*`. Config: `beam` section + `beam.sim` estimates |
 | Firmware v1.0 | **flashed and bench-tested on the NodeMCU (2026-12-19), no sensor/servo wired**: `tests/hw/test_firmware.py` 23 passed, 1 skipped (enabled loop rate needs the sensor). Loop 30.0 ms, 0 % late; parity `R` vs `BeamLoop` worst 0.00004°; watchdog OK. Finding: a servo write blocks up to one 20 ms PWM frame (ESP8266 core), so SWEEP skips every other sample (stopped only; the control loop should fit — confirm with the sensor) | `firmware/ball_balancing/`: HC-SR04 (interrupt echo timing), range + median + jump gate, PID port, watchdog, all §4 commands. Python twins: `filters.BeamFilter`, `controllers.BeamLoop`, `FakeESP`; replay parity checked against `FakeESP` in tests |
 | `bb-beam` logger | **done (2026-12-19)**, tested against FakeESP only | `beam.py`: config push with `OK` check, `telemetry.csv` / `events.csv` / `summary.json` (loop rate, sensor quality) / `plot.png`, live plot, terminal commands; `FakeESP(sensor=...)` sends telemetry. **Calibration helpers done (2026-12-20)**, tested on a simulated ball (`--port fake --plant`) only: `:center`, `:neutral`, `:drift`, `:step`, `:ratio`, `:show`, `:save` (step 2 below) |
 | Digital twin | **in progress** (`docs/digital-twin-plan.md`, T1–T16); M1 + M2 (T1–T8) and T9 done 2026-12-20 | M1: golden test; plant split (`ServoChain`, `ball_accel`); `DelayLine` + `FakeESP(clock=...)` + fake ball on the sim physics; `twin.synth_session` (bb-beam-format runs with a known truth). M2 so far: `twin.servo_commands` rebuilds the servo command from flags + events (exact up to `u_deg` rounding); `twin.Twin` / `run_twin` KF on [x, v, b] — on synthetic runs NIS 0.92–0.95, open-loop error `e_H` 2.5–2.8 mm at 0.5 s, ratio +20 % → 2.4–2.9×, 94–96 % of outliers gated; Q tuned by `twin.tune_q` (q_v 0.5, q_b 10). `bb-twin replay <run>` / `bb-twin synth` (twin.csv, twin_summary.json, twin.png). `bb-twin identify <runs> [--save]` fits ratio, neutral, total servo lag, friction (synthetic: ratio ≤ 1.7 %, neutral ≤ 0.22°, lag ≤ 9 ms). Next: T10/T11 on the real beam (needs hardware) |
-| Calendar | re-baselined | §5, proposed 2026-12-11. Software for the Dec 20 gate is ready (`bb-beam`); the gate now waits on the build + sensor wiring |
+| Calendar | re-baselined | §5, proposed 2026-12-11. Software for the Dec 20 gate is ready (`bb-beam`); the gate now waits on the camera input (D8) + the build |
 
 ---
 
@@ -61,7 +64,7 @@ ball-balancing/
 │   ├── latency.py              # serial RTT to the ESP
 │   ├── sim/                    # beam model + gain study
 │   └── analysis/               # metrics.py, plotting, comparison tables
-├── tests/                      # pytest: controllers, filters, protocol, sim, metrics
+├── tests/                      # pytest: controllers, filters, protocol, sim (+ golden), metrics, beam, calib, sensor report; hw/ = bench test on the board
 ├── logs/                       # gitignored; one folder per run
 └── docs/                       # spec, 1D update, this plan, report figures, wiring diagram
 ```
@@ -72,7 +75,7 @@ ball-balancing/
 
 | Quantity | Convention |
 | --- | --- |
-| Beam frame | 1 axis along the beam. Origin = **pivot** (`x = d − d_center`), **+x = away from the sensor** |
+| Beam frame | 1 axis along the beam. Origin = **pivot** (`x = d − d_center`), **+x = away from the S end** (where the HC-SR04 sat) |
 | Units | positions in mm, velocity in mm/s, tilt in **beam degrees**, time in s on the laptop and ms on the ESP |
 | Tilt sign | positive tilt = the +x end **down** → ball accelerates toward +x. A `sign` value in config maps this to the servo direction |
 | Controller output | beam tilt in degrees, never servo degrees. Servo angle = `neutral + sign · tilt / linkage_ratio`, computed only in the actuator layer |
@@ -82,7 +85,7 @@ ball-balancing/
 
 ## 3. Key design decisions
 
-**D1 — Sensing and control run on the ESP (1D update §1, §2.7).** An ultrasonic sensor on the beam is read by the ESP; filtering, PID and servo output all run there. The laptop is optional: logging, setpoint and gains over serial. Once configured, the rig balances without the laptop (ESP powered from any USB source).
+**D1 — Sensing and control run on the ESP (1D update §1, §2.7).** *Sensing part superseded by D8 (2026-12-23); control stays on the board.* An ultrasonic sensor on the beam is read by the ESP; filtering, PID and servo output all run there. The laptop is optional: logging, setpoint and gains over serial. Once configured, the rig balances without the laptop (ESP powered from any USB source).
 
 **D2 — Fixed-rate loop on the ESP.** The loop runs at the sensor rate (30–40 Hz, period ≥ 25 ms so echoes die out), scheduled with `micros()`, no `delay()`. `dt` is the measured sample interval. The echo wait has a timeout (≈ 25 ms) and never blocks longer than one period. A **200 ms watchdog** on **valid sensor readings** levels the beam. WiFi off.
 
@@ -99,7 +102,35 @@ Uno (2026-12-20): FQBN `arduino:avr:uno` (`arduino-cli core install arduino:avr`
 
 **D6 — Digital twin for optimization and monitoring.** The beam model (`sim/model.py`: ball, servo lag/rate/deadband, delay, sensor noise), once calibrated with measured data (Phase 4), is the system's digital twin. Used **offline** to optimise gains and compare controllers (Phase 6), and **online** to monitor the real beam: the laptop steps the twin with the ESP's telemetry and compares prediction with measurement (Phase 6b). It runs on the laptop only; the ESP control loop does not depend on it.
 
+**D8 — The laptop webcam measures the ball; the Uno keeps the control (2026-12-23).**
+
+*Why:* the HC-SR04 does not measure the round ball reliably, with 28 mm and 36 mm balls, with and without rails (`docs/sensor-test.md` §8). The webcam needs no purchase, its tracking code is in git history, and its delay is already measured.
+
+```
+webcam (30 fps) → laptop: find ball, pixel → mm → "M <pos_mm>" ──USB──► Uno: filter → PID → servo
+                                                 ◄── "D ..." telemetry ──
+```
+
+- **Split:** the camera replaces only the sensor. Filter, PID, tilt clamp, `E`/`S` and watchdog stay in the firmware; D3 (parity) and D7 (Uno first, sketches in sync) still hold. The laptop is now **required** for balancing.
+- **New command (planned, firmware 1.1): `M <pos_mm>`** = ball position along the channel, measured from the S end; −1 = ball not found. It takes the place of the echo reading, so `x = pos − d_center`, range gate, `D` telemetry, calibration helpers and logs keep their meaning. One control step per `M`, `dt` from the Uno's `micros()`. With `M` as the source the echo trigger is off; how the source is selected is decided when it is implemented (both sketches, `FakeESP` and `FW_VERSION` together).
+- **Safety:** no accepted position for 200 ms → level (unchanged). The Uno only sees when a message arrives, not how old the image is, so the laptop must send each frame once, always the newest, and never repeat an old position.
+- **Serial load:** an `M` line takes < 1 ms at 115200 baud, the `D` reply ≈ 4 ms, per 33 ms frame.
+- **Gains:** design for ≈ 120 ms loop delay (114.5 ms measured in October with the ESP + processing; **re-measure with the Uno**). Simulation of the beam (solid ball in the V, 30 Hz, noise 1 mm, 2 % lost frames, median 3, +50 mm start, 8 seeds; settling time):
+
+  | Loop delay | Camera gains (`pid`: 0.0367 / 0.01 / 0.029) | Ultrasonic gains (`beam.pid`: 0.0742 / 0.01 / 0.0413) |
+  | --- | --- | --- |
+  | 120 ms | 0.98 s | 4.1 s, large swings |
+  | 150 ms | 0.97 s | unstable (1 of 8 settles) |
+  | 180 ms | 0.97 s | unstable |
+  | 210 ms | 3.6 s | unstable |
+
+  The camera gains also settle at 120–150 ms with the linkage ratio ±30 % off. **`beam.pid` must be replaced before the first `E` with the camera.** Without the median filter the margin is larger (1.00 s at 210 ms): prefer median 1 if the tracker has no outliers.
+- **Conditions still open:** the ball is visible along the whole channel (the V walls may hide it: look down into the channel), the ball stands out in colour, the professor agrees.
+- **Fallback:** Sharp GP2Y0A41SK0F (infrared, 4–30 cm, analog pin), then VL53L4CD / VL53L0X.
+
 ### 3.1 Digital twin — data path and design
+
+> With the camera (D8) the "sensor" in the diagram is the laptop's `M` line. `t_ms` is then the time the position **arrived**, not when the image was taken: the measurement is ≈ 80 ms old, and the twin must include that (`docs/digital-twin-plan.md` §1).
 
 Implementation plan, design decisions and task tracker: **`docs/digital-twin-plan.md`**.
 
@@ -147,6 +178,7 @@ ASCII, `\n`-terminated, 115200 baud. The `.ino` header is the authoritative comm
 | `C` | servo to 90° (horn fitting) — only when stopped |
 | `SWEEP` | neutral ±30° and back, non-blocking, `OK SWEEP` when done — only when stopped |
 | `R <dist_mm> [<dt_ms>]` | replay one sample through a **separate** filter + PID instance → `RD` — only when stopped (parity test) |
+| `M <pos_mm>` | **planned (D8, firmware 1.1), not implemented:** ball position from the camera, mm from the S end, −1 = not found |
 | `?` | ping → `PONG <t_ms> <ver>` |
 
 | ESP → laptop | Meaning |
@@ -165,33 +197,35 @@ Implementation notes: echo timed by a pin-change interrupt (no `pulseIn`), 25 ms
 
 ## 5. Phases and calendar
 
-Hours assume ~8–10 h/week. Critical path: **sensor bought → Phase 4 step 1 (sensor characterised) → Phase 4 closed loop → Phase 7 final runs**. Phases 5–6b are scope that can shrink (6b first).
+Hours assume ~8–10 h/week. Critical path (D8): **camera sees the whole channel → `M` input + tracker → calibration → Phase 4 closed loop → Phase 7 final runs**. Phases 5–6b are scope that can shrink (6b first).
 
 **Calendar (proposed 2026-12-11; deadline 2027-01-26).** The original Oct calendar (1D gate Nov 22, 2D gate Dec 13) is void after the redesign and the 1D-only decision.
 
 | Dates | Work | Gate |
 | --- | --- | --- |
 | Dec 11 – Dec 20 | Buy sensor; build the cardboard beam. Phase 3 beam sim. Phase 4 step 1 (sensor firmware + `bb-beam`); characterise the sensor | **sensor characterised, beam built (Dec 20)** |
-| Dec 21 – Jan 3 | Holidays, reduced capacity. Phase 4: calibration, PID port + parity, close the loop, tune | **1D balancing (Jan 3)** — tag `v1-balancing` |
+| Dec 21 – Jan 3 | Holidays, reduced capacity. Sensor test failed Dec 23 → camera (D8): view check, `M` command, tracker, delay re-measured, gains. Phase 4: calibration, close the loop, tune | **1D balancing (Jan 3)** — tag `v1-balancing` |
 | Jan 4 – Jan 10 | Phase 5 setpoint tracking; sim-vs-real overlay; Kalman | tracking logged |
 | Jan 11 – Jan 17 | Phase 6 comparison (LQR, auto-tuned PID on the twin); Phase 6b twin monitoring if time; Phase 7 final runs, video, figures | config frozen |
 | Jan 18 – Jan 25 | Report polish only | **submit Jan 26** |
 
-If the sensor arrives late, do the firmware against `FakeESP` and the sim first; the 1D gate then slips into Jan 4–10 and Phase 6 runs in sim only.
+If the camera input or the build is late, work against `FakeESP` and the sim first; the 1D gate then slips into Jan 4–10 and Phase 6 runs in sim only.
 
 ### Phase 0 — Housekeeping (done)
 Repo layout, config at repo root, pytest, first commits.
 
-### Phase 1 — Camera pipeline, logging, link, latency (done; camera part retired)
-Camera lock + newest-frame capture, `runlog.py`, `link.py` + `FakeESP`, firmware v0.2, `bb-latency`. Results kept for the report: **camera loop 114.5 ms median** (camera 81.2 ms, serial RTT 4.6 ms) vs the ultrasonic loop (sensor period + servo onset, measured in Phase 4). This comparison is the quantitative reason for the sensor change. The camera code (`camera.py`, `vision.py`, `run.py`, `calibrate.py`, camera modes of `bb-latency`) and opencv were removed on 2026-12-11; they remain in git history, the results remain in `config.json` (`latency_ms`), `logs/` and `docs/figures/`.
+### Phase 1 — Camera pipeline, logging, link, latency (done; camera part removed, returns with D8)
+Camera lock + newest-frame capture, `runlog.py`, `link.py` + `FakeESP`, firmware v0.2, `bb-latency`. Results kept for the report: **camera loop 114.5 ms median** (camera 81.2 ms, serial RTT 4.6 ms) vs the ultrasonic loop (sensor period + servo onset, measured in Phase 4). This comparison was the reason for trying the ultrasonic sensor. The camera code (`camera.py`, `vision.py`, `run.py`, `calibrate.py`, camera modes of `bb-latency`) and opencv were removed on 2026-12-11 (commit `0e476ca`; last version: `git show 0e476ca^:src/ball_balancing/vision.py`); they remain in git history, the results remain in `config.json` (`latency_ms`), `logs/` and `docs/figures/`.
 
 ### Phase 2 — Simulation and gain design for the camera loop (done)
 Plant `ẍ = k_b·g·sin θ`, servo lag/rate/deadband/resolution, pure delay, noise, vectorised gain study, figures `docs/figures/sim_*`. The loop-shaping table (PD on `k_b/s²`, ω_c ≈ 3 rad/s → Kp ≈ Kd ≈ 0.028) and the delay-margin study carry over to the beam with new parameters.
 
 ### Phase 3 — Beam simulation (1D update §5.2, §6)
+> Results below are for the **ultrasonic** loop. With the camera (D8) re-run with ≈ 120 ms delay, 30 Hz and camera noise; first numbers in D8.
+
 **Status (2026-12-19): done with estimates, gate PASS.** `sim.model.simulate_beam` runs the firmware twin `controllers.BeamLoop` (array-capable `BeamFilter` + PID, same class as the parity tests) on the shared plant: 33 Hz sampling, 5 ms delay estimate + 20 ms servo PWM frame (measured), noise 2 mm, 3 % outliers (uniform 0–400 mm), 2 % dropouts, travel −70 … +150 mm, ±10° ear limit. Results (`bb-sim --beam`, `logs/*_sim-beam/summary.json`): robust gains Kp 0.0742 / Ki 0.01 / Kd 0.0413, settle 0.81 s, robust with +30 ms and linkage ±30 %, the chosen gains stay stable up to 120 ms of delay (115 ms margin over the 5 ms estimate). Camera comparison (`beam_delay_margin.png`): the camera loop already spends 120 ms on delay; its slower gains tolerate 250 ms (130 ms margin). The beam's gain is speed: 0.81 s settling vs 1.10 s for the camera gains, and the best any gains can do is ≈ 0.6 s at the beam's delay vs ≈ 0.85 s at the camera's. Median 3 vs 1: 25/25 vs 19/25 noise×outlier cases settle (σ 0–8 mm × 0–20 %); σ 8 mm is the limit. **Risk for Phase 4:** at σ 2 mm the tilt jitters 1.0° RMS (≈ 7° servo) — watch for servo chatter; levers: lower `d_cutoff_hz`, smaller Kd, Kalman (Phase 6). Re-run with measured σ / outlier rate / τ / ratio before tuning on hardware.
 
-1. Config: a `beam` section (**done 2026-12-19**; `DEFAULT_CONFIG["beam"]`, beam sim parameters are added with step 2) — sensor rate, `d_center_mm`, travel, linkage ratio, ball, noise model, filter settings, and the beam `pid` block. The camera-era `sim`/`pid`/`latency_ms` values stay as they are (report comparison). Starting values from `docs/1d-prototype-build-specs.md` §5–§6 (all TBD until measured):
+1. Config: a `beam` section (**done 2026-12-19**; `DEFAULT_CONFIG["beam"]`, pushed by `link.beam_commands`; beam sim parameters are added with step 2) — sensor rate, `d_center_mm`, travel, linkage ratio, ball, noise model, filter settings, and the beam `pid` block. The camera-era `sim`/`pid`/`latency_ms` values stay as they are (report comparison). Starting values from `docs/1d-prototype-build-specs.md` §5–§6 (all TBD until measured):
 
    | Key | Start value | Reason |
    | --- | --- | --- |
@@ -207,11 +241,19 @@ Plant `ẍ = k_b·g·sin θ`, servo lag/rate/deadband/resolution, pure delay, no
 - **Done when:** beam gains in config; figures `docs/figures/beam_*`; stable with delay + 30 ms margin at the assumed outlier rate.
 
 ### Phase 4 — Build, firmware, closed loop (go/no-go, main goal)
+> **Changed by D8:** step 1 was done with the HC-SR04 on 2026-12-23 and **failed**; it is replaced by step 1b. From step 2 on the plan holds, with "sensor reading" = camera position. Wiring: servo D9 only; D2/D4 stay free for the HC-SR04.
+
 **Hardware (build spec, 1D update §4):** sensor **HC-SR04** (chosen; ECHO direct on the Uno, 1 kΩ/2 kΩ divider only on the ESP; fallback sensor: VL53L0X); build per the build spec §3–§6, horn set with `C` before fitting; mechanical checks of build spec §6 before any closed loop. Wiring (**Uno, first choice, D7**): servo D9, TRIG D4, ECHO D2, HC-SR04 direct (no divider); ESP fallback: servo D1, TRIG D5, ECHO D6 with the divider. Servo on a separate 5 V ≥ 2 A, common GND, 470–1000 µF near the servo. Sensor-only test (step 1): HC-SR04 on the Uno's own 5V, nothing else (`docs/sensor-test.md`).
 
 1. **Firmware step 1 — sensor only** (servo stopped): non-blocking read, median, outlier/range gate, `D` telemetry. `bb-beam` logs to a run folder. **Procedure: `docs/sensor-test.md`** (Uno + HC-SR04 only, wiring, marks, runs, pass/fail, what goes into config).
    - **Sensor characterisation:** ball still at 3–5 positions → noise σ, outlier rate, usable range, real update rate. Ball choice (40 mm vs 50–60 mm) is decided here. Numbers go into config and the Phase 3 sim.
    - **Rail-echo check:** the sensor sits only ~1.6 cm above the rail tops, and the HC-SR04 cone (≈ ±15°) reaches the rails at long range. Log with **no ball** (must read the far end cap or no echo, never a short rail distance) and with the ball at the far end (~260 mm). If the rails echo: tilt the sensor up slightly, raise it, narrow the gate, or switch to the VL53L0X.
+   **1b. Camera input (D8):**
+   - **View check** before any code: ball visible along the whole channel, colour stands out. The camera must not move relative to the base.
+   - Bring back camera + ball detection; pixel → mm along the channel from two marks at a known distance (check at the P1–P6 marks, error ≤ 5 mm). The beam tilts, so check the error at both tilt limits too.
+   - `M` command in both sketches + `FakeESP`; unit tests, then `tests/hw` on the Uno.
+   - Measure: noise σ and lost frames with the ball still at the marks; real frame rate; loop delay (camera → servo) again with the Uno.
+   - New gains from the beam sim with those numbers → `beam.pid`.
 2. **Calibration sequence**, always in this order (saved to config, pushed with `N`/`K`). In `bb-beam`, firmware stopped: `:center` (1) → `:step 5` + `:step -5` (3 + 4: sign and ratio from the ball's acceleration; the pair also gives a neutral estimate) → `:neutral <deg>` / `:drift` until the drift is tiny (2) → `:center` again if neutral moved a lot → `:save`. `:ratio <servo> <beam>` takes an inclinometer reading instead. Practise with `uv run bb-beam --port fake --plant` (`:place 0` resets the fake ball):
    1. `d_center_mm` (ball resting at the pivot, beam held level)
    2. neutral angle (`A` while stopped; the ball at the centre doesn't roll)
@@ -219,19 +261,19 @@ Plant `ẍ = k_b·g·sin θ`, servo lag/rate/deadband/resolution, pure delay, no
    4. linkage ratio (servo ±10°, beam angle with a phone inclinometer, or from the ball's acceleration `a = k_b·g·θ`)
    5. servo step test (onset + τ → loop delay ≈ sensor period + onset), timed from the sensor reading of a ball held against the far end stop, or reuse the Oct servo τ.
 3. **Firmware step 2 — control (v1):** PID port (D3), tilt → servo, clamp, watchdog, `E`/`S`/`T`/`G`/`N`/`K`/`R`. **Parity test** before closing the loop.
-4. Close the loop with the Phase 3 gains; start at 50 % Kp/Kd and raise.
+4. Close the loop with the camera gains (step 1b, not the Phase 3 ultrasonic ones); start at 50 % Kp/Kd and raise.
 5. **Calibrate the digital twin (D6):** update the model with the measured τ, ratio, noise and outliers; check the **sim-vs-real overlay** for the same setpoint step. If they disagree, fix the model before tuning further. The overlay is the twin's validation for the report.
 6. **Report artifact:** step response real vs sim, disturbance recovery, sensor noise histogram, loop-timing histogram.
 - **Done when:** ball held within ±10 mm of the target for ≥ 30 s, and recovers from a finger push in < 3 s, three runs in a row. Tag `v1-balancing`.
 - **No-go plan:**
-  - (a) noise: longer median, stronger velocity filter, larger/heavier ball, VL53L0X instead of ultrasonic
+  - (a) noise: longer median, stronger velocity filter, larger/heavier ball, Sharp GP2Y0A41SK0F instead of the camera (D8 fallback)
   - (b) small Kalman filter on the ESP (pull forward from Phase 6)
   - (c) slow the plant: heavier ball, smaller tilt_max
   - (d) mechanics: rod-loop play, straw–saddle joint, beam flex (laminate more / shorten).
   If it still fails, the result is "model + simulation + partial 1D", reported honestly with the stability boundaries from Phases 2–3.
 
 ### Phase 5 — Setpoint tracking (replaces 2D path following)
-- Travel is asymmetric (≈ −70 … +150 mm, Phase 3 step 1), so targets must stay ≥ 20 mm inside the measured limits: setpoint steps to −40 and +40 … +100 mm, and trajectories: sine (amplitude ≤ 40 mm around the pivot, or larger around a +x offset; period 4–10 s), square/staircase. Generated on the laptop (`T` stream) or in firmware.
+- Travel is asymmetric (≈ −70 … +136 mm, to be re-measured without the HC-SR04), so targets must stay ≥ 20 mm inside the measured limits: setpoint steps to −40 and +40 … +100 mm, and trajectories: sine (amplitude ≤ 40 mm around the pivot, or larger around a +x offset; period 4–10 s), square/staircase. Generated on the laptop (`T` stream) or in firmware.
 - **Feed-forward** from the trajectory's acceleration (`θ_ff = a_target / (k_b·g)`), with and without, to show the tracking-lag reduction.
 - **Done when:** tracking error (mean/max) logged with and without feed-forward.
 
@@ -267,7 +309,7 @@ All thresholds live in config. The defaults are:
 | Steady-state error | mean \|e\| over the final 10 s after settling |
 | Disturbance recovery | time from the push (peak \|e\|) back inside the 10 mm band |
 | Tracking error | mean and max \|e\| over 3 full periods, after the first period |
-| Loop delay | sensor period + servo onset (Phase 4 step test); camera loop for comparison |
+| Loop delay | camera → servo onset, measured with the Uno (D8); ultrasonic loop (sensor period + servo onset) for comparison |
 | Loop rate | achieved Hz and the fraction of periods > 1.5 × nominal (from `D` timestamps) |
 | Sensor quality | noise σ, outlier rate, invalid-reading rate |
 | Control effort | RMS tilt and the fraction of time spent at the clamp |
@@ -300,7 +342,12 @@ All thresholds live in config. The defaults are:
 
 | Risk | Early signal | Mitigation |
 | --- | --- | --- |
-| Ultrasonic noise / outliers on a round ball | σ > a few mm, spikes in the still-ball log | Median + jump gate, larger ball, velocity filter; VL53L0X as fallback sensor |
+| Camera can't see the ball along the whole channel (V walls hide it) | view check fails | Camera higher, looking down into the channel; USB webcam or phone above; Sharp sensor (D8) |
+| Camera delay larger than designed for | delay re-measurement > 150 ms; slow growing swings | Fixed exposure, newest frame only, median 1, gains from the measured delay |
+| Light changes or ball colour close to cardboard | lost frames in the still-ball log | Bright ball, plain channel lining, fixed exposure / white balance, constant lighting |
+| Camera or base moved after calibration | constant position error | Fix both, re-check two marks before each session |
+| Laptop stalls or the link drops while balancing | gaps in `t_ms`, watchdog flag | 200 ms watchdog levels the beam |
+| Ultrasonic noise / outliers on a round ball — **happened 2026-12-23** | ball lost beyond 10–15 cm, distances 45–90 mm too long | Switched to the camera (D8) |
 | Echoes off the rails (sensor ~1.6 cm above the rail tops) | short readings with no ball / ball far away | Rail-echo check in Phase 4 step 1; tilt or raise the sensor, tighter range gate, VL53L0X |
 | Ultrasonic blocks the loop | period jitter in `D` timestamps | Echo timeout ≈ 25 ms or interrupt-driven timing; never wait longer than one period |
 | Won't balance late | — | 1D gate Jan 3 with the predefined no-go plan (Phase 4) |
@@ -320,25 +367,47 @@ All thresholds live in config. The defaults are:
 
 ---
 
-## 10. Next actions (as of 2026-12-19)
+## 10. Next actions (as of 2026-12-23, camera — D8)
 
-1. Finish the prototype build (sensor in hand).
-2. ~~Flash firmware v1.0; bench check without the sensor~~ done 2026-12-19 (board only). Re-run `BB_PORT=/dev/ttyUSB0 uv run pytest tests/hw -v -s` with the HC-SR04 and servo wired (rod unhooked): servo moves on `A`/`C`/`SWEEP`, sensor report, enabled loop rate with servo writes.
-3. ~~`bb-beam`: telemetry → run CSV, push config, live plot~~ done 2026-12-19 (tested against FakeESP only).
-4. Build the cardboard beam; characterise the sensor (incl. the rail-echo check). ~~Phase 3 beam sim~~ done 2026-12-19 (estimates; gate PASS).
+1. **View check** (no code): laptop raised, looking down into the channel, any camera app; ball visible from end to end? Note ball colour and which camera.
+2. **Professor's OK** for camera sensing, with the control still on the Arduino.
+3. Mechanics: take the HC-SR04 off, near stopper at that end, re-measure clear length and travel, find the balance point again; finish post, servo, linkage.
+4. Firmware 1.1: `M <pos_mm>` in both sketches + `FakeESP` + tests.
+5. Tracker for the beam: camera code from git (`0e476ca^`), position along one axis, sends `M`.
+6. Run `BB_PORT=/dev/ttyUSB0 uv run pytest tests/hw -v -s` on the Uno (replay parity, servo, watchdog).
+7. Measure camera noise, frame rate and loop delay with the Uno → beam sim → new `beam.pid`.
+8. Calibration sequence (Phase 4 step 2), then close the loop at 50 % gains.
+
+### Earlier list (2026-12-20, ultrasonic — superseded)
+
+Done 2026-12-19: firmware v1.0 bench test (board only), `beam` config section, `bb-beam`.
+
+**Software (no hardware needed)**
+1. ~~Phase 3 beam sim~~ done 2026-12-19 (estimates; gate PASS). After sensor characterisation: put measured σ / outlier / dropout rates into `config.json` `beam.sim` and re-run `uv run bb-sim --beam --save`.
+2. ~~Uno port (D7)~~ written and compiled 2026-12-20 (RAM 36 %); needs `arduino-cli core install arduino:avr` + `arduino-cli lib install Servo`.
+
+**Hardware**
+3. Finish the prototype build (build spec); wire the HC-SR04 **directly to the Uno** (TRIG D4, ECHO D2) and the servo on D9 (rod unhooked). Fallback: ESP with ECHO through the divider.
+4. Run `BB_PORT=/dev/ttyUSB0 uv run pytest tests/hw -v -s` on the Uno: replay parity, servo moves on `A`/`C`/`SWEEP`, sensor report, enabled loop rate with servo writes.
+5. First real `bb-beam` run: `uv run bb-beam --no-plot --seconds 10` (all `OK`, ~33 Hz).
+6. Sensor characterisation (Phase 4 step 1) per **`docs/sensor-test.md`**, graded by `uv run bb-sensor-report` (written 2026-12-20, tested on synthetic runs): Uno + HC-SR04 only (no servo), ball still at 6 marks, empty-beam rail-echo check, slow roll. Measured σ / outlier rate replace the sim's estimates.
 
 ## 11. Open items
 
 - [x] Professor's OK for the **1D-only scope** and the ultrasonic sensor (confirmed 2026-12-19)
+- [ ] **Professor's OK for the change to camera sensing (D8)**
+- [ ] **Camera sees the ball along the whole channel**; which camera, where it is mounted
+- [ ] Ball for the camera: size, colour, hollow or solid (28 mm solid rubber and a 36 mm ball in hand); `beam.sim.ball` to match
+- [ ] Loop delay camera → servo with the Uno (114.5 ms measured with the ESP)
 - [x] Board: **Arduino Uno** first, NodeMCU as fallback (2026-12-20, D7); servo SG90 (pulse range 500–2400 µs, check with `SWEEP`)
-- [x] Sensor: **HC-SR04** (5 V), in hand. Uno: ECHO direct, VCC from the Uno 5V for the sensor-only test, external 5 V once the servo is wired; ESP fallback: ECHO through a 1 kΩ/2 kΩ divider
+- [x] ~~Sensor: HC-SR04~~ failed on the ball 2026-12-23 → camera (D8). Old wiring notes: Uno: ECHO direct, VCC from the Uno 5V for the sensor-only test, external 5 V once the servo is wired; ESP fallback: ECHO through a 1 kΩ/2 kΩ divider
 - [x] Which beam end carries the sensor vs the servo: sensor at one end, servo tab 8 cm from the pivot on the far side (build spec §5) → servo `sign` still set by the sign check (Phase 4 step 2.3)
 - [ ] Horn radius → linkage ratio (tab hole 8 cm from the pivot; expected 0.13–0.19)
 - [ ] Balance point → pivot position, real travel (expected −70 … +136 mm)
-- [ ] `d_center_mm` (expected ≈ 116 mm), usable range, sensor noise σ, outlier rate, rail echoes, achievable update rate
+- [ ] `d_center_mm` = pivot position in the camera's coordinate (mm from the S end; the 116 mm estimate was for the ultrasonic reading), camera noise σ, lost-frame rate, frame rate
 - [ ] Ball: 27–28 mm in use (2026-12-22), solid rubber, k_b ≈ 0.57 in the ≈ 93° V (`beam.sim.ball` = `solid_v93`)
 - [ ] Neutral angle, max safe tilt
-- [x] Camera loop delay measured (comparison only): 114.5 ms, 30 fps
+- [x] Camera loop delay measured in October with the ESP: 114.5 ms, 30 fps
 - [x] Deadline: **2027-01-26**
 
 ## 12. Decision log
@@ -366,6 +435,8 @@ All thresholds live in config. The defaults are:
 | 2026-12-19 | Beam start values from the 1 cm cardboard build spec: asymmetric travel −70 … +150 mm, range gate 30–300 mm, tilt_max ≤ 8°, d_center ≈ 100–110 mm, lever 8 cm; firmware defaults stay generic fallbacks | ears limit tilt to ±10°; pivot off-centre; rails close to the sensor cone |
 | 2026-12-20 | D7: **Arduino Uno first**, ESP8266 + divider as fallback; Uno port as a second sketch (`firmware/ball_balancing_uno/`) with the same protocol and `FW_VERSION`; ESP sketch kept unchanged; first test = sensor on the beam | 5 V logic, no divider that could fail and damage the ESP; WiFi not needed; laptop side unchanged |
 | 2026-12-22 | Beam as built is a **V-channel**, sensor inside it, 28 cm clear to a far barrier: travel −70 … +136 mm, range gate 30–265 mm, d_center ≈ 116 mm; sensor-test marks now from the sensor front (P4–P6 = 17 / 21.5 / 26.6 cm). Phase 3 results above used the old travel; re-run with measured values | real build; the barrier's own echo (~280 mm) must not pass as the ball |
+| 2026-12-23 | HC-SR04 **rejected** after tests on the beam: flat card fine, 28 mm and 36 mm balls read 45–90 mm too long and are lost beyond 10–15 cm (`docs/sensor-test.md` §8) | weak echo from a small round ball, aim too high for small near targets; not fixable by calibration |
+| 2026-12-23 | D8: **laptop webcam measures the ball, the Uno keeps filter, PID, servo and watchdog**; new `M` command planned; gains for ≈ 120 ms delay; Sharp GP2Y0A41SK0F as fallback. Pending: view check, professor's OK | available today, no purchase, code and delay known; simulated stable with the camera gains up to 180 ms; Uno link 3.8 ms |
 
 ### Success levels (replaces spec §11.3)
 

@@ -1,5 +1,8 @@
 # Sensor-only test (Arduino Uno + HC-SR04 on the beam)
 
+> **Result 2026-12-23: FAIL — the HC-SR04 is not used.** The ball is now measured by the laptop webcam
+> (implementation plan D8). Results: §8. The procedure is kept for the report and in case an on-beam
+> distance sensor is tried again; `bb-sensor-report` still works for it.
 
 **Goal:** check that the HC-SR04 on the beam sees the ball, reads its position correctly along
 the whole travel, and is quiet enough to balance with. Nothing else is connected: no servo, no
@@ -138,3 +141,36 @@ By hand, if needed:
   (invalid fraction) from the same runs.
   Then re-run `uv run bb-sim --beam --save` (plan §10).
 - Ball choice, and the result line per mark, into the plan's decision log / open items.
+
+## 8. Results (2026-12-23): fail
+
+Smoke runs with the Uno (`logs/20261223-*_beam`), raw `dist_mm`; the nine official runs were not done.
+"Expected" = distance of the target's front face from the sensor front + the 8–9 mm offset seen on flat
+targets. Positions were set by hand.
+
+| Target | Position | Expected (mm) | Raw reading (mm) |
+|---|---|---|---|
+| Empty beam (barrier) | 280 mm | 288 | 288.2 ± 1.6, no dropouts |
+| Large card | 130 mm | 139 | 139.4 ± 0.3 |
+| Small card 3 × 3 cm | 100 mm | 109 | **153.2 ± 1.5** |
+| Small card 3 × 3 cm | 200 mm | 209 | 221.3 ± 0.4 |
+| 28 mm ball in the V | 60 mm | 55 | 101.7 ± 7.0 |
+| 28 mm ball in the V | 90 mm | 85 | 120.7 ± 2.9 |
+| 28 mm ball in the V | 130 / 180 mm | 125 / 175 | ~310 / ~300: not the ball |
+| 28 mm ball in the V | 230 mm and at the barrier | 225 / 261 | mostly or only no echo |
+| 28 mm ball on rails | 60 / 130 / 215 mm | 55 / 125 / 210 | mostly 300–345, ~515 or no echo |
+| 36 mm ball | 30 mm | 21 | 67.8 ± 2.1 |
+| 36 mm ball | 60 mm | 51 | 114.4 ± 1.3 |
+| 36 mm ball | 100 mm (2 runs) | 91 | 144.2, 153.9 |
+| 36 mm ball | 150 mm (4 runs) | 141 | not seen twice, then 229.7, 222.2 |
+| 36 mm ball | 200 mm (3 runs) | 191 | not seen reliably |
+
+**Reading it**
+- Board, wiring and loop are fine: 33.3 Hz, flat targets read steadily.
+- The ball gives a weak echo. With the 28 mm ball at 60 mm the readings jump in ~4 mm steps, one
+  ultrasound period: the module triggers some periods late.
+- The small near card is also read 44 mm too long, so the sensor very probably sat too high for small
+  near targets. At 200 mm that card is seen and the ball is not, which points to the ball's shape.
+  Aim and shape were not fully separated: an aligned repeat was proposed but not done.
+- Not fixable by calibration: the error grows with distance, repeats differ by up to 10 mm, and the far
+  half of the travel is blind.

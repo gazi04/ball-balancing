@@ -4,15 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-**1D ball-on-beam balancer (the whole project — no 2D plate will be built).** Cardboard beam, one servo, an ultrasonic distance sensor on the beam read directly by the microcontroller; sensing → filtering → PID → servo all run on the board ("the ESP" in code/docs means whichever board runs the firmware). **Board: Arduino Uno first, ESP8266 NodeMCU as fallback** (plan D7, 2026-12-20). The laptop is optional: logging, setpoint and gains over USB serial. Python 3.13, managed with `uv`. Firmware is an arduino-cli sketch.
+**1D ball-on-beam balancer (the whole project — no 2D plate will be built).** Cardboard V-channel beam, one servo. **Sensing (plan D8, decided 2026-12-23, NOT implemented yet): the laptop webcam measures the ball and sends its position over USB serial; filtering → PID → servo → watchdog stay on the board** ("the ESP" in code/docs means whichever board runs the firmware). The HC-SR04 on the beam was tested and failed on the round ball (`docs/sensor-test.md` §8); **the code and firmware (v1.0) still read the HC-SR04** until the planned `M <pos_mm>` command exists. **Board: Arduino Uno first, ESP8266 NodeMCU as fallback** (plan D7, 2026-12-20). The laptop is required once the camera input is in. Python 3.13, managed with `uv`. Firmware is an arduino-cli sketch.
 
-The repo started as a camera-based ball-on-plate project. The camera code was removed (2026-12-11; it is in git history before that). Its measured results — `latency_ms` (led 81.2, servo 114.5 ms) in `config.json`, `logs/*_latency-*`, `docs/figures/sim_*` — are kept for the report's camera-vs-ultrasonic loop-delay comparison.
+The repo started as a camera-based ball-on-plate project. The camera code was removed (2026-12-11, commit `0e476ca`; use `0e476ca^` to get `camera.py`, `vision.py`, `calibrate.py`, `run.py` back for D8). Its measured results — `latency_ms` (led 81.2, servo 114.5 ms) in `config.json`, `logs/*_latency-*`, `docs/figures/sim_*` — are kept for the report's camera-vs-ultrasonic loop-delay comparison and as the design delay for D8. `beam.pid` holds ultrasonic gains that are unstable with the camera delay: replace them before closing the loop.
 
-- `docs/1d-prototype-update.md` — **governs the design**: sensor options, pin map, firmware requirements, decision history. Its §3 mechanics (V-channel, tube post) are superseded.
-- `docs/1d-prototype-build-specs.md` — **governs the mechanics**: the actual 1 cm cardboard build (cutting list, base, post, beam, planned servo/tower), beam geometry and its numbers (travel, tilt limit, sensor range).
-- `docs/implementation-plan.md` — roadmap, conventions, protocol v1 (§4), metrics, success levels, decision log. Read it before adding features; its "Current state" and phase gates say what is done and what comes next.
+- `docs/1d-prototype-update.md` — design history and electronics (its ultrasonic sensing is superseded by plan D8): sensor options, pin map, firmware requirements, decision history. Its §3 mechanics (folded V-channel, tube post) are superseded; the V-channel as built is in the build spec §5.
+- `docs/1d-prototype-build-specs.md` — **governs the mechanics**: the actual cardboard build (base, post, **V-channel beam**; 28 cm clear with the HC-SR04 inside, to be re-measured without it, planned servo/tower), beam geometry and its numbers (travel, tilt limit, sensor range).
+- `docs/implementation-plan.md` — **governs the sensing (D8)**; roadmap, conventions, protocol v1 (§4), metrics, success levels, decision log. Read it before adding features; its "Current state" and phase gates say what is done and what comes next.
 - `docs/digital-twin-plan.md` — digital twin design decisions (TW-D1…D9) and task tracker (T1–T16); tick tasks there as they are done.
-- `docs/sensor-test.md` — sensor-only test procedure (Uno + HC-SR04, no servo): wiring, runs, pass/fail, config outputs.
+- `docs/sensor-test.md` — HC-SR04 sensor-only test: procedure and the 2026-12-23 results (failed, sensor not used).
 - `docs/ball-balancing-project.md` — original plate spec; still the reference for the ball model, PID design, metrics and risk strategy (§ numbers in code point here).
 
 ## Commands
@@ -60,7 +60,7 @@ arduino-cli upload -p /dev/ttyUSB0 firmware/ball_balancing_uno   # the Uno in us
 
 ## Conventions (plan §2 — do not change)
 
-- Beam frame: origin = pivot (`x = d − d_center`), +x = away from the sensor.
+- Beam frame: origin = pivot (`x = d − d_center`), +x = away from the S end (where the HC-SR04 sat).
 - Units: mm, mm/s, beam degrees, seconds on laptop / ms on ESP. Gains: `kp` deg/mm, `kd` deg/(mm/s), `ki` deg/(mm·s).
 - Positive tilt = +x end down → ball accelerates toward +x.
 - ESP loop: fixed rate at the sensor period (30–40 Hz, `micros()`-scheduled), echo timeout ≈ 25 ms, WiFi off.

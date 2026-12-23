@@ -10,6 +10,12 @@ from the beam (Phase 4).
 predicting the ball and comparing with the measurement. Same code live (in `bb-beam`) and on logged
 runs (replay).
 
+> **Camera sensing (plan D8, 2026-12-23), not implemented in the twin yet:** the measurement will come
+> from the laptop webcam. Three things change: (1) `t_ms` is the arrival time and the position is ≈ 80 ms
+> old (camera 81.2 ms, measured in October), so the observer must compare it with the state at that
+> earlier time; (2) R, dropout rate and sample period (33 ms) come from the camera, and `q_v`/`q_b` must
+> be re-tuned (`twin.tune_q`); (3) "sensor" wording below means the `M` position. T10/T11 wait for this.
+
 Uses, in priority order:
 1. **Model validation**: sim-vs-real overlay, prediction error (Phase 4 step 5).
 2. **Identification**: fit delay, servo lag, linkage ratio, neutral offset, friction from logs.
@@ -18,7 +24,7 @@ Uses, in priority order:
    with the config the identification wrote (TW-D8).
 4. **Fault monitoring**, live and in replay (Phase 6b, optional, Level 5).
 
-Non-goals: the twin never sends commands; the board's loop never depends on it; no firmware change.
+Non-goals: the twin never sends commands; the board's loop never depends on it; no firmware change for the twin.
 
 ## 2. Design decisions
 

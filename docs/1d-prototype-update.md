@@ -9,6 +9,12 @@
 > `docs/1d-prototype-build-specs.md` (1 cm cardboard, flat parts). Electronics (§4), software (§5)
 > and the model (§6) here remain valid.
 > How this changes the roadmap is in `docs/implementation-plan.md`.
+>
+> **Update 2026-12-23 — sensing changed again:** the HC-SR04 failed on the round ball
+> (`docs/sensor-test.md` §8). The **laptop webcam** now measures the ball and sends the position to the
+> **Uno**, which keeps filter, PID, servo and watchdog (implementation plan **D8**). Everything below
+> about the ultrasonic sensor (§1, §2, §4.1, §5, §6 delay note) is history; the servo wiring and power
+> rules (§4.3) and the firmware safety rules still apply.
 
 ---
 
@@ -218,7 +224,7 @@ sensor/mechanics (rail echoes, round ball) are not fixed by changing boards.
 |---|---|
 | `run.py`, `vision.py`, `camera.py`, `calibrate.py` (camera tracker) | **Removed** 2026-12-11 (in git history); measured camera latency kept in `config.json` / `logs/` |
 | `src/ball_balancing/latency.py` | Reduced to serial RTT; camera loop numbers kept in config for the report comparison; the beam loop delay is measured anew (sensor period + servo) |
-| `src/ball_balancing/sim/model.py`, `sim/study.py` | **Update parameters**: sensor rate 30–40 Hz (was 30 fps camera), **smaller loop delay** (no camera/USB chain; mostly sensor timing + servo lag), **larger measurement noise** (ultrasonic on a round ball: a few mm plus occasional cm outliers — model outliers + median filter), beam travel ≈ −70 … +150 mm (asymmetric), linkage ratio 0.13–0.19, ping-pong or larger ball |
+| `src/ball_balancing/sim/model.py`, `sim/study.py` | **Done 2026-12-19** (`simulate_beam`, `bb-sim --beam`, estimated parameters; re-run with measured values). Changes made: sensor rate 30–40 Hz (was 30 fps camera), **smaller loop delay** (no camera/USB chain; mostly sensor timing + servo lag), **larger measurement noise** (ultrasonic on a round ball: a few mm plus occasional cm outliers — model outliers + median filter), beam travel ≈ −70 … +150 mm (asymmetric), linkage ratio 0.13–0.19, ping-pong or larger ball |
 | `src/ball_balancing/controllers.py` | Unchanged; the reference for the C++ PID port (parity test) |
 | `firmware/ball_balancing/ball_balancing.ino` | **v1.0** standalone beam controller (2026-12-11), bench-tested on the NodeMCU 2026-12-19; keeps the servo/mechanics commands `C`, `A`, `SWEEP` (`S1` from the old test sketch is now `A`). ESP fallback since 2026-12-20 |
 | `firmware/ball_balancing_uno/ball_balancing_uno.ino` | **Written and compiled** (2026-12-20), not yet on hardware: Uno port of v1.0, same protocol (§5.1b) |
@@ -245,7 +251,7 @@ sensor/mechanics (rail echoes, round ball) are not fixed by changing boards.
 
 ## 7. Success levels (1D only)
 1. Model + simulation with measured delay and sensor noise; camera-vs-ultrasonic loop analysis
-2. **1D cardboard beam balancing with the ultrasonic sensor** (main goal)
+2. **1D cardboard beam balancing** (main goal; camera sensing since 2026-12-23)
 3. Setpoint tracking (steps, sine) with feed-forward
 4. LQR / Kalman / AI-tuned PID comparison, tuned on the digital twin
 5. Digital twin monitoring / fault detection (optional)
@@ -255,6 +261,7 @@ Decided 2026-12-11: no 2D plate. The options that had been discussed (wooden gim
 plate, SG90 pan-tilt bracket, 3D-printed design) are not pursued.
 
 ## 9. Open questions / TBD
+- **Sensing: webcam (plan D8, 2026-12-23)**; the sensor items below are history.
 - ~~Which ultrasonic variant~~ → **HC-SR04** with the 1 kΩ/2 kΩ divider (decided 2026-12-11; VL53L0X fallback).
 - ~~Which board~~ → **Arduino Uno first** (2026-12-20): 5 V logic, so no divider that could fail
   and put 5 V on an ESP pin; WiFi not needed. ESP8266 + divider is the fallback (§5.1b).
