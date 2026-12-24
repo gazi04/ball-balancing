@@ -28,7 +28,7 @@
 | Build material | Wood base 35×35 cm, wooden post, cut/drilled parts | **Cardboard prototype** (shoebox base, paper-towel tube post, folded cardboard V-channel) |
 | Size | 44 cm aluminium U-channel, large base | **~30 cm beam**, base the size of a shoebox |
 | Pivot | Fidget-spinner 608 bearing in wooden post, later full gimbal with lock pin | **Bamboo skewer (fixed) + drinking straw (glued to beam), on a cardboard tube** |
-| Beam ↔ servo | Paperclip push rod to a tab (unchanged idea) | Same: **paperclip push rod + plastic tab**; servo does **not** carry the beam |
+| Beam ↔ servo | Paperclip push rod to a tab (unchanged idea) | Same: **paperclip push rod + plastic tab**; servo does **not** carry the beam. *Replaced 2026-12-24 by leg + slot + pin, build spec §6* |
 | Gimbal / 2D-ready pivot | Built now, axle B locked by a pin in 1D | **Dropped** (too complex); later the whole 2D stage was dropped (§2.11) |
 
 ---
@@ -226,8 +226,8 @@ sensor/mechanics (rail echoes, round ball) are not fixed by changing boards.
 | `src/ball_balancing/latency.py` | Reduced to serial RTT; camera loop numbers kept in config for the report comparison; the beam loop delay is measured anew (sensor period + servo) |
 | `src/ball_balancing/sim/model.py`, `sim/study.py` | **Done 2026-12-19** (`simulate_beam`, `bb-sim --beam`, estimated parameters; re-run with measured values). Changes made: sensor rate 30–40 Hz (was 30 fps camera), **smaller loop delay** (no camera/USB chain; mostly sensor timing + servo lag), **larger measurement noise** (ultrasonic on a round ball: a few mm plus occasional cm outliers — model outliers + median filter), beam travel ≈ −70 … +150 mm (asymmetric), linkage ratio 0.13–0.19, ping-pong or larger ball |
 | `src/ball_balancing/controllers.py` | Unchanged; the reference for the C++ PID port (parity test) |
-| `firmware/ball_balancing/ball_balancing.ino` | **v1.0** standalone beam controller (2026-12-11), bench-tested on the NodeMCU 2026-12-19; keeps the servo/mechanics commands `C`, `A`, `SWEEP` (`S1` from the old test sketch is now `A`). ESP fallback since 2026-12-20 |
-| `firmware/ball_balancing_uno/ball_balancing_uno.ino` | **Written and compiled** (2026-12-20), not yet on hardware: Uno port of v1.0, same protocol (§5.1b) |
+| `firmware/ball_balancing/ball_balancing.ino` | **v1.1** (v1.0 + camera input `I`/`M`, 2026-12-23, not flashed) standalone beam controller (2026-12-11), bench-tested on the NodeMCU 2026-12-19; keeps the servo/mechanics commands `C`, `A`, `SWEEP` (`S1` from the old test sketch is now `A`). ESP fallback since 2026-12-20 |
+| `firmware/ball_balancing_uno/ball_balancing_uno.ino` | **Written and compiled** (2026-12-20), v1.0 ran on the Uno 2026-12-23, v1.1 since 2026-12-24 (`tests/hw` still open): Uno port, same protocol (§5.1b) |
 | `docs/ball-balancing-project.md` | Still valid for modeling, PID, metrics, risk plan; plate/camera/2D parts are history |
 
 ### 5.3 Simulation tools (researched)
@@ -243,7 +243,7 @@ sensor/mechanics (rail echoes, round ball) are not fixed by changing boards.
 
 ## 6. Mathematical model notes for 1D
 - Ball on beam: `x¨ = k_b · g · sin θ`, k_b = 3/5 (hollow ping-pong) or 5/7 (solid ball).
-- θ = beam tilt ≈ (r_horn / L_rod_to_pivot) · θ_servo.
+- θ = beam tilt ≈ (r_arm / L_leg_to_pivot) · θ_servo ≈ (1.5 / 13) · θ_servo (build spec §6).
 - Delay now ≈ sensor period (25–30 ms) + servo response; noticeably lower than the camera chain
   (measured: **114.5 ms** median end-to-end, `latency_ms.servo`) → expect easier stabilization;
   noise is the bigger concern.
@@ -265,7 +265,7 @@ plate, SG90 pan-tilt bracket, 3D-printed design) are not pursued.
 - ~~Which ultrasonic variant~~ → **HC-SR04** with the 1 kΩ/2 kΩ divider (decided 2026-12-11; VL53L0X fallback).
 - ~~Which board~~ → **Arduino Uno first** (2026-12-20): 5 V logic, so no divider that could fail
   and put 5 V on an ESP pin; WiFi not needed. ESP8266 + divider is the fallback (§5.1b).
-- Horn radius → linkage ratio (servo SG90, tab 8 cm from the pivot).
+- Measured linkage ratio (servo SG90, arm 1.5 cm, leg ~13 cm from the pivot; expected ≈ 0.115).
 - d_center calibration (expected ≈ 100–110 mm), usable range, real noise level, rail echoes and
   achievable update rate.
 - Ball choice (40 mm ping-pong vs 50–60 mm plastic ball).
