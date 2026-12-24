@@ -90,7 +90,7 @@ def test_telemetry_format_equals_recorder(session, recorder_run):
 def test_events_format_equals_recorder(session, recorder_run):
     syn, real = _csv(session / "events.csv"), _csv(recorder_run / "events.csv")
     assert syn[0] == real[0] == ["t_s", "dir", "text"]
-    assert syn[1:13] == real[1:13]  # the config push, logged at t_s 0
+    assert syn[1:15] == real[1:15]  # the config push, logged at t_s 0
     assert {r[1] for r in syn[1:]} == {"tx", "rx"}
     assert syn[-2][1:] == ["tx", "S"] and syn[-1][1:] == ["rx", "OK S"]  # S on exit
     for row in syn[1:]:
@@ -111,9 +111,9 @@ def test_summary_and_meta_keys(session, recorder_run):
 
 
 def test_timing_of_commands_and_replies(session):
-    ev = _csv(session / "events.csv")[13:]
+    ev = _csv(session / "events.csv")[15:]
     pairs = [(float(a[0]), float(b[0])) for a, b in zip(ev, ev[1:]) if a[1] == "tx" and b[1] == "rx"]
-    assert pairs and all(0.004 <= rx - tx <= 0.0055 for tx, rx in pairs)  # 2 ms each way + jitter
+    assert pairs and all(0.004 <= round(rx - tx, 6) <= 0.0055 for tx, rx in pairs)  # 2 ms each way + jitter
     script_tx = [float(r[0]) for r in ev if r[1] == "tx"][:-1]
     assert script_tx == [t for t, line in default_script(DEFAULT_CONFIG["beam"]) if not line.startswith("!")]
     tel = _csv(session / "telemetry.csv")[1:]

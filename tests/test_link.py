@@ -118,3 +118,20 @@ def test_fake_telemetry_period_and_watchdog():
 def _drain(lk):
     while not lk.lines.empty():
         yield lk.lines.get_nowait()
+
+
+def test_camera_source_over_the_link():
+    """M lines through the real Link: answered by D, refused with the wrong source."""
+    lk = Link("fake")
+    try:
+        lk.send("M 150")
+        assert lk.expect("ERR")[1] == "ERR source: M"
+        lk.send("I 1")
+        assert lk.expect("OK")[1] == "OK I 1"
+        lk.send("M 172.5")
+        d = lk.expect("D")[1].split()
+        assert d[2:4] == ["172.5", "22.50"] and int(d[6]) & 1 == 0
+        silent = lk.expect("D", timeout=0.5)[1].split()  # nothing sent: the board reports it
+        assert silent[2] == "-1.0" and int(silent[6]) == 1 | 32
+    finally:
+        lk.close()

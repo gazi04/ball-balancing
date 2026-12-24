@@ -23,7 +23,7 @@ def fake_link(beam):
 
 def test_push_config_all_ok(fake_link, beam):
     done = push_config(fake_link, beam)
-    assert [c.split()[0] for c, _ in done] == ["S", "N", "K", "F", "G", "T"]
+    assert [c.split()[0] for c, _ in done] == ["S", "I", "N", "K", "F", "G", "T"]
     assert all(r.startswith("OK") for _, r in done)
 
 

@@ -47,8 +47,9 @@ def test_beam_commands_fit_firmware_line_buffer():
 
 def test_beam_commands_accepted_by_fake_esp():
     """FakeESP applies the firmware's argument checks, so exact OK echoes mean the
-    default beam values are legal for firmware v1.0."""
+    default beam values are legal for firmware v1.1."""
     expected = [
+        "OK I 0",
         "OK N 90.0",
         "OK K 0.1500 1 8.00 116.0",
         "OK F 3 50.0 30.0 265.0 30",
@@ -68,8 +69,18 @@ def test_beam_commands_use_int_fields():
     beam = json.loads(json.dumps(DEFAULT_CONFIG["beam"]))
     beam["sign"], beam["filter"]["median_n"], beam["filter"]["period_ms"] = -1.0, 5.0, 40.0
     cmds = beam_commands(beam)
-    assert cmds[1].split()[2] == "-1"
-    assert cmds[2].split()[1] == "5" and cmds[2].split()[5] == "40"
+    assert cmds[2].split()[2] == "-1"
+    assert cmds[3].split()[1] == "5" and cmds[3].split()[5] == "40"
+
+
+def test_beam_source_selects_the_input():
+    beam = json.loads(json.dumps(DEFAULT_CONFIG["beam"]))
+    assert beam_commands(beam)[0] == "I 0"  # nothing sends M lines yet
+    beam["source"] = "camera"
+    assert beam_commands(beam)[0] == "I 1"
+    beam["source"] = "webcam"
+    with pytest.raises(KeyError):
+        beam_commands(beam)
 
 
 def test_beamloop_from_config():

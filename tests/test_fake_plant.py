@@ -7,7 +7,7 @@ import pytest
 
 from ball_balancing.beam import ball_plant
 from ball_balancing.config import DEFAULT_CONFIG
-from ball_balancing.link import FakeESP, parse_d
+from ball_balancing.link import FW_VERSION, FakeESP, parse_d
 from ball_balancing.sim.model import DelayLine
 
 
@@ -67,13 +67,13 @@ def _lines(fake):
 def test_simulated_clock_drives_ticks_without_real_time():
     clk = Clock()
     fake = FakeESP(sensor=lambda t: 105.0, clock=clk)
-    assert _lines(fake) == ["READY 1.0"]
+    assert _lines(fake) == [f"READY {FW_VERSION}"]
     clk.t = 0.995
     fake.tick_due()
     d = [parse_d(l) for l in _lines(fake)]
     assert [r["t_ms"] for r in d] == [30 * i for i in range(34)]  # 0 .. 990 ms
     fake.write(b"?\n")
-    assert _lines(fake) == ["PONG 995 1.0"]
+    assert _lines(fake) == [f"PONG 995 {FW_VERSION}"]
 
 
 def test_servo_listener_gets_board_times():

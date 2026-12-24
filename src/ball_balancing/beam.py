@@ -2,7 +2,7 @@
 bb-beam: the laptop side of the 1D beam. Pushes the `beam` config to the ESP, records
 its D telemetry and shows it live (plan §10, Phase 4 step 1).
 
-On connect it sends S, then N K F G T from config (link.beam_commands) and checks every
+On connect it sends S, then I N K F G T from config (link.beam_commands) and checks every
 OK. It never enables the controller by itself: type E in the terminal to start
 balancing, S to stop. Any line typed in the terminal is sent to the ESP as is (T 20,
 G ..., A 95, ...); q quits. On exit it always sends S (servo to neutral).

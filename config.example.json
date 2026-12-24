@@ -23,6 +23,7 @@
   },
   "plate_width_mm": 250,
   "beam": {
+    "source": "ultrasonic",
     "neutral_deg": 90.0,
     "linkage_ratio": 0.15,
     "sign": 1,

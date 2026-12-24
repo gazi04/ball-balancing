@@ -1,5 +1,5 @@
 /*
-  Ball-on-beam (1D) — standalone controller for the ESP8266 NodeMCU, v1.0.
+  Ball-on-beam (1D) — standalone controller for the ESP8266 NodeMCU, v1.1.
 
   The ESP does everything: HC-SR04 ultrasonic distance -> range check, median,
   jump gate -> PID (port of src/ball_balancing/controllers.py) -> beam tilt ->
@@ -25,7 +25,12 @@
     N <deg>                 neutral servo angle (servo moves there if stopped)
     K <ratio> <sign> <tilt_max_deg> <d_center_mm>
     F <median_n> <jump_mm> <min_mm> <max_mm> <period_ms>
+    M <pos_mm>              ball position from the laptop camera (source 1): one control
+                            step, answered by its D line; -1 = ball not found.
+                            "ERR source: M" while the source is the HC-SR04
     -- only while stopped (else "ERR busy: <cmd>"):
+    I <source>              0 = HC-SR04 (at boot), 1 = camera (M lines, no trigger);
+                            resets filter + PID
     A <deg>                 raw servo angle
     C                       servo to 90 (fit the horn)
     SWEEP                   neutral +-30 deg and back, non-blocking -> OK SWEEP
@@ -36,10 +41,14 @@
 
   Telemetry every sample (also while stopped):
     D <t_ms> <dist_mm> <x_mm> <v_mm_s> <u_deg> <flags>
-    dist = raw reading (-1 = no echo); x, v, u = last accepted values.
+    dist = raw reading (-1 = no echo / no ball); x, v, u = last accepted values.
+    Source 1: one D per M; without an M for 75 ms the board takes a -1 sample itself.
     flags: 1 invalid reading, 2 outlier rejected, 4 tilt clamped,
            8 watchdog (no accepted reading for 200 ms -> level),
-           16 enabled (u is applied to the servo only when this bit is set).
+           16 enabled (u is applied to the servo only when this bit is set),
+           32 silent (source 1: no M line came, the laptop is late or gone).
+    The watchdog also clears filter + PID, so a ball that comes back somewhere else
+    does not look like a fast ball.
 
   Keep FakeESP / FW_VERSION in src/ball_balancing/link.py and the filter/PID
   in filters.py / controllers.py (BeamLoop) in sync with this file.
@@ -48,7 +57,7 @@
 #include <ESP8266WiFi.h>
 #include <Servo.h>
 
-const char *FW_VERSION = "1.0";
+const char *FW_VERSION = "1.1";
 
 const uint8_t PIN_SERVO = D1;
 const uint8_t PIN_TRIG = D5;
@@ -59,13 +68,15 @@ const int SERVO_MAX_US = 2400;
 const float US_TO_MM = 0.1715f;          // 343 m/s, there and back: 0.343 / 2 mm/us
 const uint32_t ECHO_TIMEOUT_US = 25000;  // no echo by then -> invalid sample
 const uint32_t WATCHDOG_MS = 200;
+const uint32_t SILENCE_US = 75000;  // source 1: one lost frame at 30 fps (66 ms) is not silence
 const int MEDIAN_MAX = 7;
 const int MAX_REJECTS = 3;  // jump gate gives up after this many in a row
 const int SWEEP_SPAN = 30;  // deg either side of neutral
 const uint32_t SWEEP_STEP_MS = 15;
 
 enum : uint8_t {
-  F_INVALID = 1, F_OUTLIER = 2, F_CLAMP = 4, F_WATCHDOG = 8, F_ENABLED = 16
+  F_INVALID = 1, F_OUTLIER = 2, F_CLAMP = 4, F_WATCHDOG = 8, F_ENABLED = 16,
+  F_SILENT = 32
 };
 
 // ---------------------------------------------------------------- PID
@@ -185,6 +196,7 @@ volatile bool echoDone = false;
 bool waiting = false;
 uint32_t trigUs = 0, prevSampleUs = 0, nextTickUs = 0;
 bool haveSample = false;
+bool cameraSource = false;  // I 1: samples come from M lines, not from the echo
 
 char lineBuf[96];
 uint8_t lineLen = 0;
@@ -237,13 +249,13 @@ void sendTelemetry(float dist, uint8_t flags) {
   if (n > 0 && Serial.availableForWrite() >= n) Serial.write(out, n);  // else drop
 }
 
-void processSample(float dist) {
-  uint32_t now = trigUs;
-  float dt = haveSample ? (now - prevSampleUs) * 1e-6f : periodUs * 1e-6f;
-  prevSampleUs = now;
+void processSample(float dist, uint32_t sampleUs, uint8_t extraFlags) {
+  float dt = haveSample ? (sampleUs - prevSampleUs) * 1e-6f : periodUs * 1e-6f;
+  if (dt < 0.001f) dt = 0.001f;  // two M lines read in one go
+  prevSampleUs = sampleUs;
   haveSample = true;
 
-  uint8_t flags = live.step(dist, dt);
+  uint8_t flags = live.step(dist, dt) | extraFlags;
   uint32_t ms = millis();
   if (!(flags & (F_INVALID | F_OUTLIER))) lastAcceptedMs = ms;
 
@@ -252,9 +264,11 @@ void processSample(float dist) {
     if (ms - lastAcceptedMs > WATCHDOG_MS) {
       if (!watchdogTripped) {
         setServo(neutralDeg);
-        live.pid.reset();
         watchdogTripped = true;
       }
+      live.filt.reset();  // old positions would give a false speed when the ball is back
+      live.pid.reset();
+      live.dtAcc = 0;
       flags |= F_WATCHDOG;
     } else if (!(flags & (F_INVALID | F_OUTLIER))) {
       watchdogTripped = false;
@@ -264,15 +278,33 @@ void processSample(float dist) {
   sendTelemetry(dist, flags);
 }
 
+// Source 1: samples come from M lines (handleLine). Here only what must happen without
+// them: a -1 sample when the laptop is silent, and the watchdog exactly on time.
+void serviceCamera() {
+  uint32_t now = micros();
+  bool silent = now - prevSampleUs > SILENCE_US;
+  bool overdue = enabled && !watchdogTripped && millis() - lastAcceptedMs > WATCHDOG_MS;
+  if (silent || overdue) processSample(-1, now, silent ? F_SILENT : 0);
+}
+
+void setSource(bool camera) {
+  cameraSource = camera;
+  resetAll();
+  waiting = false;
+  haveSample = false;
+  prevSampleUs = micros();
+  nextTickUs = prevSampleUs + periodUs;
+}
+
 void serviceSensor() {
   uint32_t now = micros();
   if (waiting) {
     if (echoDone) {
       waiting = false;
-      processSample((echoFallUs - echoRiseUs) * US_TO_MM);
+      processSample((echoFallUs - echoRiseUs) * US_TO_MM, trigUs, 0);
     } else if (now - trigUs > ECHO_TIMEOUT_US) {
       waiting = false;
-      processSample(-1);  // no echo
+      processSample(-1, trigUs, 0);  // no echo
     }
   }
   if ((int32_t)(now - nextTickUs) >= 0) {
@@ -339,6 +371,9 @@ void handleLine(char *line) {
     resetAll();
     setServo(neutralDeg);
     Serial.println("OK S");
+  } else if (!strcmp(cmd, "M") && n == 1) {
+    if (cameraSource) processSample(a[0], micros(), 0);
+    else Serial.println("ERR source: M");
   } else if (!strcmp(cmd, "T") && n == 1) {
     live.target = replay.target = a[0];
     Serial.printf("OK T %.1f\n", a[0]);
@@ -369,7 +404,8 @@ void handleLine(char *line) {
     }
     periodUs = (uint32_t)(a[4] * 1000);
     Serial.printf("OK F %d %.1f %.1f %.1f %.0f\n", (int)a[0], a[1], a[2], a[3], a[4]);
-  } else if (!strcmp(cmd, "A") || !strcmp(cmd, "C") || !strcmp(cmd, "SWEEP") || !strcmp(cmd, "R")) {
+  } else if (!strcmp(cmd, "A") || !strcmp(cmd, "C") || !strcmp(cmd, "SWEEP") || !strcmp(cmd, "R") ||
+             !strcmp(cmd, "I")) {
     if (busy) { Serial.printf("ERR busy: %s\n", cmd); return; }
     if (!strcmp(cmd, "A") && n == 1) {
       float d = constrain(a[0], 0.0f, 180.0f);
@@ -382,6 +418,9 @@ void handleLine(char *line) {
       sweeping = true;
       sweepDeg = 0; sweepDir = -1; sweepLeg = 0;
       sweepNextMs = millis();
+    } else if (!strcmp(cmd, "I") && n == 1 && (a[0] == 0 || a[0] == 1)) {
+      setSource(a[0] == 1);
+      Serial.printf("OK I %d\n", cameraSource);
     } else if (!strcmp(cmd, "R") && (n == 1 || (n == 2 && a[1] > 0))) {
       float dt = (n == 2 ? a[1] : periodUs / 1000.0f) * 1e-3f;
       uint8_t f = replay.step(a[0], dt);
@@ -390,7 +429,8 @@ void handleLine(char *line) {
       Serial.printf("ERR bad: %s\n", line);
     }
   } else if (!strcmp(cmd, "?") || !strcmp(cmd, "E") || !strcmp(cmd, "S") || !strcmp(cmd, "T") ||
-             !strcmp(cmd, "G") || !strcmp(cmd, "N") || !strcmp(cmd, "K") || !strcmp(cmd, "F")) {
+             !strcmp(cmd, "G") || !strcmp(cmd, "N") || !strcmp(cmd, "K") || !strcmp(cmd, "F") ||
+             !strcmp(cmd, "M")) {
     Serial.printf("ERR bad: %s\n", line);
   } else {
     Serial.printf("ERR unknown: %s\n", line);
@@ -425,7 +465,8 @@ void loop() {
       lineBuf[lineLen++] = c;
     }
   }
-  serviceSensor();
+  if (cameraSource) serviceCamera();
+  else serviceSensor();
   serviceSweep();
   yield();
 }

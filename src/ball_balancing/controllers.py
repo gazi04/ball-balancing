@@ -71,7 +71,7 @@ class PID:
 
 
 # Telemetry flag bits, as in the firmware.
-F_INVALID, F_OUTLIER, F_CLAMP, F_WATCHDOG, F_ENABLED = 1, 2, 4, 8, 16
+F_INVALID, F_OUTLIER, F_CLAMP, F_WATCHDOG, F_ENABLED, F_SILENT = 1, 2, 4, 8, 16, 32
 
 
 class BeamLoop:

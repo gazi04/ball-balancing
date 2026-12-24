@@ -39,6 +39,9 @@ DEFAULT_CONFIG = {
     # 1D beam (plan Phase 3 step 1; geometry from docs/1d-prototype-build-specs.md). All TBD
     # until measured in Phase 4. bb-beam pushes these to the ESP (link.beam_commands).
     "beam": {
+        # who measures the ball: "ultrasonic" (HC-SR04 on the board) or "camera" (laptop sends M
+        # lines, plan D8; nothing sends them yet, so keep "ultrasonic")
+        "source": "ultrasonic",
         "neutral_deg": 90.0,  # servo angle with the beam level (N; calibrate with A)
         "linkage_ratio": 0.15,  # beam deg per servo deg = horn radius / 8 cm tab distance
         "sign": 1,  # +1 / -1: makes +tilt pull the tab down (open-loop sign check)

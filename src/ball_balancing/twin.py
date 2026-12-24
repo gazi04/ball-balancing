@@ -34,7 +34,7 @@ from . import runlog
 from .beam import Recorder, ball_plant
 from .config import DEFAULT_CONFIG, _merge, load_config
 from .controllers import F_ENABLED, F_INVALID, F_OUTLIER, F_WATCHDOG
-from .link import D_FIELDS, FakeESP, beam_commands
+from .link import D_FIELDS, FW_VERSION, FakeESP, beam_commands
 
 LINK_S = 0.002  # one-way laptop <-> board (USB serial at 115200, short line)
 JITTER_S = 0.001  # extra laptop-side arrival jitter, uniform
@@ -84,6 +84,7 @@ def synth_session(script=None, truth=None, cfg=None, out_dir=None, seed=0, durat
     exit S (default: last script time + 1 s). Same arguments -> the same files."""
     cfg = json.loads(json.dumps(cfg if cfg is not None else load_config()))
     beam = cfg["beam"]
+    beam["source"] = "ultrasonic"  # the synthetic ball is read by the board's own sensor
     script = sorted(default_script(beam) if script is None else script, key=lambda e: e[0])
     tr = {**default_truth(beam), **(truth or {})}
     sim_over = {k: v for k, v in tr.items() if k not in TRUTH_KEYS}
@@ -109,7 +110,7 @@ def synth_session(script=None, truth=None, cfg=None, out_dir=None, seed=0, durat
 
     fake.servo_listener = listen
 
-    meta = {"port": "synthetic", "firmware": "1.0", "note": note, "pushed": True,
+    meta = {"port": "synthetic", "firmware": FW_VERSION, "note": note, "pushed": True,
             "synthetic": {"truth": {**plant.truth, **tr}, "script": [list(e) for e in script],
                           "seed": seed, "duration_s": duration, "link_s": LINK_S,
                           "jitter_s": JITTER_S}}

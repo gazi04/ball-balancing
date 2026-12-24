@@ -1,4 +1,4 @@
-"""Bench test of firmware v1.0 on the real board (plan §7 "Firmware tests").
+"""Bench test of firmware v1.1 on the real board (plan §7 "Firmware tests").
 
 Same test for both sketches (same protocol): Arduino Uno (`firmware/ball_balancing_uno`,
 first choice) or ESP8266 NodeMCU (`firmware/ball_balancing`, fallback). Run manually with
@@ -26,7 +26,7 @@ from ball_balancing.link import FW_VERSION, Link
 PORT = os.environ.get("BB_PORT")
 pytestmark = pytest.mark.skipif(not PORT, reason="set BB_PORT=/dev/ttyUSB0 to run on hardware")
 
-F_INVALID, F_OUTLIER, F_CLAMP, F_WATCHDOG, F_ENABLED = 1, 2, 4, 8, 16
+F_INVALID, F_OUTLIER, F_CLAMP, F_WATCHDOG, F_ENABLED, F_SILENT = 1, 2, 4, 8, 16, 32
 PERIOD_MS = 30  # firmware default loop period
 
 
@@ -42,7 +42,7 @@ def link():
 def stopped(link):
     """Every test starts stopped, with firmware defaults and an empty queue."""
     link.send("S")
-    for cmd in ("G 0.028 0 0.028 5 2 20", "K 0.15 1 5 150", "F 3 50 20 400 30", "T 0", "N 90"):
+    for cmd in ("I 0", "G 0.028 0 0.028 5 2 20", "K 0.15 1 5 150", "F 3 50 20 400 30", "T 0", "N 90"):
         link.send(cmd)
     time.sleep(0.2)
     link.drain()
@@ -128,6 +128,10 @@ def test_sensor_report(link):
         ("A 95", "OK A 95.0"),
         ("C", "OK C"),
         ("T abc", "ERR bad: T abc"),
+        ("I 1", "OK I 1"),
+        ("I 2", "ERR bad: I 2"),
+        ("M 100", "ERR source: M"),
+        ("M abc", "ERR bad: M abc"),
         ("bogus", "ERR unknown: bogus"),
     ],
 )
@@ -176,8 +180,8 @@ def test_enabled_loop_rate_with_servo_writes(link):
 def test_calibration_commands_rejected_while_enabled(link):
     link.send("E")
     assert reply(link) == "OK E"
-    for cmd in ("A", "C", "SWEEP", "R"):
-        link.send(cmd if cmd != "A" else "A 90")
+    for cmd in ("A", "C", "SWEEP", "R", "I"):
+        link.send({"A": "A 90", "I": "I 1"}.get(cmd, cmd))
         assert reply(link) == f"ERR busy: {cmd}"
     link.send("S")
     assert reply(link) == "OK S"
@@ -218,3 +222,50 @@ def test_replay_parity_with_python_beamloop(link):
         worst = max(worst, abs(float(u) - ref.u))
     print(f"\n  parity: worst |u_fw - u_py| = {worst:.5f} deg")
     assert worst < 0.01  # plan D3 tolerance
+
+
+# --- camera source (I 1 / M). No sensor and no camera needed; rod unhooked: the servo moves.
+
+
+def send_positions(link, positions, period=1 / 30):
+    """One M per frame period. Returns [(position, reply time in s or None, D fields or None)]."""
+    out, due = [], time.perf_counter()
+    for pos in positions:
+        time.sleep(max(0.0, due - time.perf_counter()))
+        due += period
+        t0 = link.send(f"M {pos:.1f}")
+        got = link.expect("D", timeout=0.025)
+        out.append((pos, got and got[0] - t0, got and [float(v) for v in got[1].split()[1:]]))
+    return out
+
+
+def test_camera_stream_enabled(link):
+    """300 frames at 30 fps while enabled: every position arrives intact and is answered."""
+    for cmd in ("K 0.15 1 3 150", "I 1", "E"):  # 3 deg clamp: servo within +-20 deg of neutral
+        link.send(cmd)
+        assert reply(link).startswith("OK")
+    out = send_positions(link, [150 + (i * 7 % 41) / 10 for i in range(300)])
+    link.send("S")
+    answered = [o for o in out if o[2]]
+    ms = sorted(1000 * o[1] for o in answered)
+    print(f"\n  M -> D: {len(answered)}/300 answered, median {statistics.median(ms):.1f} ms, "
+          f"max {ms[-1]:.1f} ms")
+    assert len(answered) >= 297
+    assert all(d[1] == pytest.approx(pos, abs=0.051) for pos, _, d in answered), "corrupted position"
+    assert all(int(d[5]) & F_ENABLED and not int(d[5]) & (F_SILENT | F_INVALID) for *_, d in answered)
+
+
+def test_silent_laptop_trips_watchdog_and_recovers(link):
+    for cmd in ("K 0.15 1 3 150", "I 1", "E"):
+        link.send(cmd)
+        assert reply(link).startswith("OK")
+    t_last = send_positions(link, [160] * 15)[-1][2][0]
+    d = telemetry(link, 0.6)  # no M: the board must level by itself (check the servo by eye)
+    trip = next(t for t, *_, f in d if f & F_WATCHDOG)
+    print(f"\n  watchdog {trip - t_last} ms after the last position")
+    assert 195 <= trip - t_last <= 215
+    assert all(f & F_SILENT for t, *_, f in d if t > trip)
+    back = [o[2] for o in send_positions(link, [165] * 5) if o[2]]
+    link.send("S")
+    assert back and not int(back[-1][5]) & F_WATCHDOG
+    assert max(abs(b[4]) for b in back) < 0.6  # position part 0.42 deg: no kick from a false speed
