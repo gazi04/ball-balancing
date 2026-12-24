@@ -20,6 +20,7 @@ bb-cam = "ball_balancing.camview:main"
 bb-latency = "ball_balancing.latency:main"
 bb-sim = "ball_balancing.sim.study:main"
 bb-sensor-report = "ball_balancing.sensor_report:main"
+bb-track = "ball_balancing.tracker:main"
 bb-twin = "ball_balancing.twin:main"
 
 [build-system]
