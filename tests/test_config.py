@@ -93,3 +93,8 @@ def test_beamloop_from_config():
         f["median_n"], f["min_mm"], f["max_mm"])
     assert loop.step(beam["d_center_mm"], 0.03) == 0  # ball at the pivot: accepted
     assert loop.x == pytest.approx(0.0)
+
+
+def test_example_config_camera_matches_defaults():
+    example = json.loads((REPO_ROOT / "config.example.json").read_text())
+    assert example["camera"] == DEFAULT_CONFIG["camera"]

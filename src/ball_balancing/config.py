@@ -12,6 +12,30 @@ CONFIG_PATH = REPO_ROOT / "config.json"
 DEFAULT_CONFIG = {
     "serial_port": "/dev/ttyUSB0",
     "baud": 115200,
+    # Webcam that measures the ball (plan D8; placement: docs/camera-setup.md, tool: bb-cam).
+    # The camera-era top-level keys (camera_index, camera_controls, ...) are no longer read.
+    "camera": {
+        "index": 0,
+        "width": 640,
+        "height": 480,
+        "fourcc": "MJPG",
+        "fps": 30,
+        # 1 halves the frame rate on this webcam (driver has no free buffer while we hold one)
+        "buffersize": 2,
+        "controls": {  # v4l2-ctl; {} = leave the webcam on its automatic settings
+            "auto_exposure": 1,  # 1 = manual, 3 = automatic
+            "exposure_dynamic_framerate": 0,  # never drop fps in dim light
+            # x 100 us. 100 or 200 only: whole periods of the 100 Hz lamp flicker (50 Hz mains)
+            "exposure_time_absolute": 100,
+            "white_balance_automatic": 0,
+            "white_balance_temperature": 4000,
+            "backlight_compensation": 0,
+        },
+        "ball_mm": 28.0,
+        "marks_mm": [0.0, 130.0, 300.0],  # rim marks from the S mark: S end, pivot, far end
+        "view": {},  # written by bb-cam: mark pixels, px_per_mm, reference picture
+        "track": {},  # written by bb-track: ball colour, line to mm; cleared by a new view
+    },
     # Per-axis PID (output = plate tilt). Start values: loop-shaping estimate (plan
     # Phase 2); `bb-sim --save` replaces them with the simulation's robust choice.
     "pid": {

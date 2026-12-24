@@ -1,6 +1,30 @@
 {
   "serial_port": "/dev/ttyUSB0",
   "baud": 115200,
+  "camera": {
+    "index": 0,
+    "width": 640,
+    "height": 480,
+    "fourcc": "MJPG",
+    "fps": 30,
+    "buffersize": 2,
+    "controls": {
+      "auto_exposure": 1,
+      "exposure_dynamic_framerate": 0,
+      "exposure_time_absolute": 100,
+      "white_balance_automatic": 0,
+      "white_balance_temperature": 4000,
+      "backlight_compensation": 0
+    },
+    "ball_mm": 28.0,
+    "marks_mm": [
+      0.0,
+      130.0,
+      300.0
+    ],
+    "view": {},
+    "track": {}
+  },
   "pid": {
     "kp": 0.028,
     "ki": 0.0,

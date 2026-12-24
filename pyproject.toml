@@ -10,11 +10,13 @@ requires-python = ">=3.13"
 dependencies = [
     "matplotlib>=3.11.2",
     "numpy>=2.5.4",
+    "opencv-python>=5.0.0.93",
     "pyserial>=3.5",
 ]
 
 [project.scripts]
 bb-beam = "ball_balancing.beam:main"
+bb-cam = "ball_balancing.camview:main"
 bb-latency = "ball_balancing.latency:main"
 bb-sim = "ball_balancing.sim.study:main"
 bb-sensor-report = "ball_balancing.sensor_report:main"
